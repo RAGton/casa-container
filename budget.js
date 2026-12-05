@@ -21,6 +21,15 @@
  * Pintura interna ............. R$ 38/m² (SINAPI 95622 com material R$ 17,47/m² + M.O. R$ 14–30)
  * Esquadrias + vidro .......... R$ 900/m² (alumínio R$ 450–600/m² + temperado 6mm R$ 225,54/m²)
  * Caixa d'água 2.000 L ........ R$ 1.055–1.364 (Fortlev 2.000L) + torre + barrilete + instalação
+ * Elétrica .................... QDC 24 disj. R$ 197–884 + DPS R$ 38 + IDR R$ 60–196
+ *                            + cabo flex 2,5mm² R$ 74,99/100m e 6mm² R$ 116,75/100m
+ *                            (material ~R$ 4.500) + instalação → R$ 16.200 mantida
+ * Hidráulica ................. biodigestor 1.500L Fortlev R$ 2.574–2.987 (c/ sumidouro ~R$ 3.500)
+ *                            + caixa de gordura 42L R$ 59,99 + ramais/CI + instalação → R$ 15.800 mantida
+ * Pintura dos containers ..... epóxi R$ 69,44/l (18L) + PU R$ 350,66/3,6L (rendimento 30m²)
+ *                            + jateamento Sa 2 R$ 6,44/m² (SICRO-SP abr/2026)
+ * Grama ...................... R$ 12/m² (SINAPI 060386) · muda de árvore R$ 63,79–127,58/un (SINAPI 00000358)
+ * Ripas (piso) ............... perfil U enrijecido Ue 127×50×20 R$ 192,01/6m + chapa MDF/compensado
  */
 (function (root) {
   'use strict';
@@ -64,14 +73,14 @@
     concreto_fck25_sem_cimento: 253.63, // m³ (material: areia + brita, SEM cimento)
     aco_ca50: 7.00,                // kg de material (vergalhão CA-50) · M.O. entra por labourRatio
     chapas_ancoragem: 240.00,      // un (chapa 200x200 + chumbadores)
-    piso_painel_wall: 490.00,      // m² (vigas U150 + placas 40mm)
-    piso_steel_deck: 610.00,       // m² (vigas W150 + MF50 + concreto)
+    piso_painel_wall: 490.00,      // m² (vigas Ue 127×50×20 R$ 192,01/6m + ripas + placa 40mm)
+    piso_steel_deck: 610.00,       // m² (MF50 R$ 129,60–167,91/m² + vigas W150 + concreto 10 cm)
     piso_radier: 360.00,           // m² (mureta + aterro + radier)
     garagem_estrutura: 1150.00,    // m² (piso + pilares + cobertura)
     paver_acesso: 145.00,          // m²
     container_40hc: 15000.00,      // un (40ft HC usado · cotação real MT/interior, parcelado, FRETE INCLUSO até P&L)
     frete_munck: 3000.00,          // un (iacamento munck · 2 módulos na mesma mobilização · frete já incluso no container)
-    pintura_pu_container: 4800.00, // un (jateamento + fundo epóxi + PU)
+    pintura_pu_container: 4800.00, // un (jateamento Sa 2 R$ 6,44/m² + fundo epóxi R$ 69,44/l + PU R$ 350,66/3,6L · ~85 m² de fachada)
     cortes_requadros: 5500.00,     // vb (corte + metalon estrutural)
     steel_frame_telhado: 690.00,   // m² (estrutura + telha sanduíche)
     sf_autoportante: 2800.00,      // vb (3 pilares borda dir. + 2 sapatinhas + placa provisória)
@@ -80,15 +89,15 @@
     pergola_madeira: 420.00,       // m²
     isolamento_drywall: 185.00,    // m² (lã de rocha + placas ST/RU)
     torre_caixa_agua: 4200.00,     // vb (torre metálica 4,5m + caixa 2.000L Fortlev ~R$ 1.200 + barrilete Ø32mm + instalação)
-    hidraulica_fossa: 15800.00,    // vb (água fria, esgoto, CG + fossa/sumidouro)
-    eletrica_qdc: 16200.00,        // vb (QDC 24 DIN, DPS/IDR, equipot. containers, fiação)
+    hidraulica_fossa: 15800.00,    // vb (biodigestor 1.500L Fortlev R$ 2.574–2.987 + sumidouro + CG 42L + ramais/CI + instalação)
+    eletrica_qdc: 16200.00,        // vb (QDC 24 DIN R$ 197–884 + DPS R$ 38 + IDR R$ 60–196 + cabo flex 2,5/6mm² + fiação e instalação)
     automacao_residencial: 11800.00,// vb (Hub Zigbee/Matter, Wi-Fi 6, cenas, fechadura, 4 câmeras PoE)
     esquadrias_vidro: 900.00,      // m² (portas/janelas alumínio R$ 450–600/m² + vidro temperado 6mm R$ 225,54/m² + instalação)
     pisos_revest: 155.00,          // m² (vinílico click R$ 46,90–129,90 ou porcelanato autocolante R$ 103–159 + argamassa/M.O.)
     loucas_metais_box: 11200.00,   // vb (2 banhos completos + WC separado)
     pintura_interna: 38.00,        // m² (massa corrida + tinta + M.O. · SINAPI 95622 com material R$ 17,47/m²)
     marcenaria_basica: 24500.00,   // vb (cozinha, closet, bancada dupla)
-    paisagismo_iluminacao: 6800.00,// vb (grama, árvore, luminárias LED)
+    paisagismo_iluminacao: 6800.00,// vb (grama R$ 12/m² + muda de árvore R$ 63,79–127,58/un + LEDs + cascata)
     mao_obra_percent: 0.32,        // fração estimada sobre serviços não-fornecidos instalados
   };
 
