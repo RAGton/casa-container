@@ -3,9 +3,10 @@
  *
  * BASE DE PREÇOS ATUALIZADA — Pontes e Lacerda / MT (interior), referência set/2026
  * ------------------------------------------------------------------------------
- * Container 40ft HC usado .... R$ 15.000/un (cotação real na região, parcelado)
- *                            + R$  3.000/un (transporte até P&L + içamento munck)
- *                            = R$ 18.000/un no pior caso (frete incluso)
+ * Container 40ft HC usado .... R$ 15.000/un — FRETE INCLUSO (compra + transporte até P&L)
+ *                            cenário alto: até R$ 18.000/un (negociação/setor do frete)
+ *                            + R$  3.000/un de içamento munck (posicionamento no terreno,
+ *                            2 módulos na mesma mobilização — frete NÃO entra aqui)
  * Cimento CP II-32 (50 kg) ... R$ 64,50/saco (faixa R$ 59,00–70,00 · média)
  *                            ref. SINAPI MT set/2026: R$ 55,00/saco (1,10/kg)
  *                            compras públicas MT: R$ 49,00/saco
@@ -40,8 +41,8 @@
     piso_radier: 360.00,           // m² (mureta + aterro + radier)
     garagem_estrutura: 1150.00,    // m² (piso + pilares + cobertura)
     paver_acesso: 145.00,          // m²
-    container_40hc: 15000.00,      // un (40ft HC usado · cotação real MT/interior, parcelado)
-    frete_munck: 3000.00,          // un (transporte até Pontes e Lacerda + içamento munck · 2 módulos na mesma mobilize)
+    container_40hc: 15000.00,      // un (40ft HC usado · cotação real MT/interior, parcelado, FRETE INCLUSO até P&L)
+    frete_munck: 3000.00,          // un (iacamento munck · 2 módulos na mesma mobilização · frete já incluso no container)
     pintura_pu_container: 4800.00, // un (jateamento + fundo epóxi + PU)
     cortes_requadros: 5500.00,     // vb (corte + metalon estrutural)
     steel_frame_telhado: 690.00,   // m² (estrutura + telha sanduíche)
@@ -135,7 +136,7 @@
 
     // Etapa 3: 1º Container (Esquerdo — Suíte & Escritório)
     add('b_cont1', 3, '1× Container Marítimo 40ft High Cube (Esquerdo · Suíte/Escritório)', 'un', 1, 'container_40hc', { laborRatio: 0.0 });
-    add('b_munck1', 3, 'Transporte em prancha + içamento munck (Container 1)', 'un', 1, 'frete_munck', { laborIncludedInUnit: true });
+    add('b_munck1', 3, 'Içamento munck — posicionamento do Container 1 no terreno (frete já incluso na compra)', 'un', 1, 'frete_munck', { laborIncludedInUnit: true });
     add('b_pint_cont1', 3, 'Jateamento, fundo epóxi e pintura PU (Container 1)', 'un', 1, 'pintura_pu_container', { laborIncludedInUnit: true });
 
     // Etapa 4: Piso Central + Steel Frame Auto-Portante (antes do Container 2)
@@ -158,7 +159,7 @@
 
     // Etapa 6: 2º Container (Direito — Cozinha & Visitas)
     add('b_cont2', 6, '1× Container Marítimo 40ft High Cube (Direito · Cozinha/Visitas)', 'un', 1, 'container_40hc', { laborRatio: 0.0 });
-    add('b_munck2', 6, 'Transporte em prancha + içamento munck (Container 2)', 'un', 1, 'frete_munck', { laborIncludedInUnit: true });
+    add('b_munck2', 6, 'Içamento munck — posicionamento do Container 2 no terreno (frete já incluso na compra)', 'un', 1, 'frete_munck', { laborIncludedInUnit: true });
     add('b_pint_cont2', 6, 'Jateamento, fundo epóxi e pintura PU (Container 2)', 'un', 1, 'pintura_pu_container', { laborIncludedInUnit: true });
 
     // Etapa 7: Telhados, Varanda, Calçada Alta Pátio & Pérgola
