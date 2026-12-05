@@ -1385,29 +1385,6 @@ export class Renderer3D {
     this._addBox(parent, C.PATIO_W, 0.16, 0.07, hx + 4.19, yRecep, contTop - 0.22, m);
     this._addBox(parent, C.PATIO_W, 0.10, 0.05, hx + 4.19, hy + b.salaSplitY, contTop - 0.14, m);
 
-    // ===== Forro de gesso fechando os perfis do Steel Frame =====
-    // O esqueleto (montantes, guias e vergas) fica ENTRE duas faces de forro de gesso
-    // com lã de rocha no miolo — assim nenhum perfil fica exposto (NBR 15253 + acabamento).
-    const drywallT = 0.035;
-    const drywallZ = elev + hWall / 2;
-    const yDoorL = [hy + b.steelY0 + 1.50, hy + b.steelY0 + 2.45]; // vão da porta (parede esquerda)
-    const yDoorR = [hy + b.steelY0 + 1.30, hy + b.steelY0 + 2.45]; // passagem (parede direita)
-    const segsParede = (y0, y1, vao) => {
-      if (!vao) return [[y0, y1]];
-      return [[y0, vao[0]], [vao[1], y1]].filter((s) => s[1] - s[0] > 0.05);
-    };
-    // Parede esquerda (x0): forro interno do lado da sala central
-    for (const [sy0, sy1] of segsParede(yBack, yFront, yDoorL)) {
-      this._addBox(parent, drywallT, hWall, sy1 - sy0, x0 + 0.032, (sy0 + sy1) / 2, drywallZ, this.mats.steelFrameWall);
-    }
-    // Parede direita (x1): forro interno do lado da sala central
-    for (const [sy0, sy1] of segsParede(yBack, yFront, yDoorR)) {
-      this._addBox(parent, drywallT, hWall, sy1 - sy0, x1 - 0.032, (sy0 + sy1) / 2, drywallZ, this.mats.steelFrameWall);
-    }
-    // Fechamento da parede de fundo (yBack) e da recepção (yRecep)
-    this._addBox(parent, C.PATIO_W - 0.06, hWall, drywallT, hx + 4.19, yBack + 0.032, drywallZ, this.mats.steelFrameWall);
-    this._addBox(parent, C.PATIO_W - 0.06, hWall, drywallT, hx + 4.19, yRecep - 0.032, drywallZ, this.mats.steelFrameWall);
-
     // Registro da estrutura do steel frame (para conferência e painel técnico)
     this.stats = Object.assign(this.stats || {}, {
       tesourasSF: trussXs.length,
@@ -2128,6 +2105,27 @@ export class Renderer3D {
     const sy1 = hy + b.steelY1;
     this._addWallWithOpenings(g, 'y', hx + b.midX0 + t / 2, sy0, sy1, elev, intTop, t, filterSpan(ops.leftInOps, sy0, sy1), m, false);
     this._addWallWithOpenings(g, 'y', hx + b.midX1 - t / 2, sy0, sy1, elev, intTop, t, filterSpan(ops.rightInOps, sy0, sy1), m, false);
+
+    // Forro de gesso do lado da SALA (face interna dos flancos do Steel Frame):
+    // encosta nos montantes (nenhum perfil aparente), apoia no piso (elev) e respeita
+    // os vãos de porta/passagem — as paredes que já têm vidro ficam sem gesso.
+    const vaoEsq = { s: hy + b.steelY0 + 1.50, e: hy + b.steelY0 + 2.45, z0: 0, z1: 2.35, glass: false };
+    const vaoDir = { s: hy + b.steelY0 + 1.30, e: hy + b.steelY0 + 2.45, z0: 0, z1: 2.35, glass: false };
+    this._addWallWithOpenings(g, 'y', hx + b.midX0 + 0.075, sy0, sy1, elev, intTop, t, [vaoEsq], m, false);
+    this._addWallWithOpenings(g, 'y', hx + b.midX1 - 0.075, sy0, sy1, elev, intTop, t, [vaoDir], m, false);
+
+    // Conferência: o forro do SF encosta na face do montante (perfil 100% coberto)
+    this.stats = Object.assign(this.stats || {}, {
+      forroSF: {
+        montanteEsq: [b.midX0 + 0.04 - 0.0225, b.midX0 + 0.04 + 0.0225],
+        forroEsq: [b.midX0 + 0.075 - t / 2, b.midX0 + 0.075 + t / 2],
+        montanteDir: [b.midX1 - 0.04 - 0.0225, b.midX1 - 0.04 + 0.0225],
+        forroDir: [b.midX1 - 0.075 - t / 2, b.midX1 - 0.075 + t / 2],
+        vaoEsq: [vaoEsq.s, vaoEsq.e],
+        vaoDir: [vaoDir.s, vaoDir.e],
+        apoiaNoPiso: true,
+      },
+    });
 
     // Forro de gesso liso no teto interno dos 2 containers (quando o telhado não estiver cortado)
     if (!this.cutaway) {
