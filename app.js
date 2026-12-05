@@ -1,7 +1,7 @@
 /**
  * Controlador principal: Planta 2D, Terreno 50x10m, Obra 3D (Three.js PBR + 10 Fases), Engenharia & Gestão Financeira
  */
-import { Renderer3D } from './renderer3d.js?v=14';
+import { Renderer3D } from './renderer3d.js?v=21';
 
 (function () {
   'use strict';
@@ -1272,6 +1272,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
 
   loadPersisted();
   initComprasDb();
+  window.__casaR3D = r3d;
   buildCatalog();
   bindEvents();
   updateSolarUi();
