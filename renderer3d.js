@@ -164,22 +164,22 @@ export class Renderer3D {
   _initMaterials() {
     // 1. Aço Corrugado Realista 40' HC (Cor + Bump Map de ondas trapezoidais)
     const corrColor = makeCanvasTex(512, (ctx, s) => {
-      ctx.fillStyle = '#2d3540';
+      ctx.fillStyle = '#cdc1a8';
       ctx.fillRect(0, 0, s, s);
       for (let x = 0; x < s; x += 32) {
-        ctx.fillStyle = '#1f252e';
+        ctx.fillStyle = '#b3a68b';
         ctx.fillRect(x, 0, 10, s);
-        ctx.fillStyle = '#485464';
+        ctx.fillStyle = '#e6ddca';
         ctx.fillRect(x + 10, 0, 4, s);
-        ctx.fillStyle = '#343e4c';
+        ctx.fillStyle = '#d4c9b2';
         ctx.fillRect(x + 14, 0, 14, s);
-        ctx.fillStyle = '#252c36';
+        ctx.fillStyle = '#bcae93';
         ctx.fillRect(x + 28, 0, 4, s);
       }
-      ctx.fillStyle = '#1d222a';
+      ctx.fillStyle = '#a89b80';
       ctx.fillRect(0, 0, s, 26);
       ctx.fillRect(0, s - 28, s, 28);
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.68)';
+      ctx.fillStyle = 'rgba(74, 66, 52, 0.55)';
       ctx.font = 'bold 20px monospace';
       ctx.fillText("40' HC", 20, 60);
     });
@@ -268,9 +268,9 @@ export class Renderer3D {
       }),
       tileFloor: new THREE.MeshStandardMaterial({
         map: makeCanvasTex(512, (ctx, s) => {
-          ctx.fillStyle = '#eef2f6';
+          ctx.fillStyle = '#e6e1d7';
           ctx.fillRect(0, 0, s, s);
-          ctx.strokeStyle = '#cbd5e1';
+          ctx.strokeStyle = '#cfc6b6';
           ctx.lineWidth = 3;
           for (let i = 0; i <= s; i += 128) {
             ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, s); ctx.stroke();
@@ -344,7 +344,7 @@ export class Renderer3D {
         roughness: 0.35,
       }),
       drywall: new THREE.MeshStandardMaterial({ color: 0xf3f4f6, roughness: 0.78 }),
-      drywallInt: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.82 }),
+      drywallInt: new THREE.MeshStandardMaterial({ color: 0xf6f3ec, roughness: 0.82 }),
       steelFrameWall: new THREE.MeshStandardMaterial({ color: 0xe7e5e4, roughness: 0.78 }),
       glass: new THREE.MeshPhysicalMaterial({
         color: 0xbfe6f8,
