@@ -1,7 +1,7 @@
 /**
  * Controlador principal: Planta 2D, Terreno 50x10m, Obra 3D (Three.js PBR + 10 Fases), Engenharia & Gestão Financeira
  */
-import { Renderer3D } from './renderer3d.js?v=24';
+import { Renderer3D } from './renderer3d.js?v=26';
 
 (function () {
   'use strict';
