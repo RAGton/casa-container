@@ -377,6 +377,13 @@
       T('mar_closet', 'marcenaria', 'Closet (módulos + prateleiras + cabide)', 'MDF 18 mm', 'un', 3_200.00, 1, ''),
       T('mar_escritorio', 'marcenaria', 'Mesa de escritório (2 lugares)', 'MDF + steel frame', 'un', 1_150.00, 1, ''),
       T('mar_louca_pano', 'marcenaria', 'Acessórios de armário (puxadores, dobradiças, gás)', 'Dobradças/amortecidas', 'un', 320.00, 1, ''),
+      T('mar_mesa_l', 'marcenaria', 'Mesa em L (2 gabinetes do escritório)', 'MDF 18 mm + steel frame', 'un', 1_150.00, 2, 'Uma mesa em L por gabinete'),
+      T('mar_divisoria_escritorio', 'marcenaria', 'Divisória do Escritório (drywall 1,20 m + vidro 1,00 m)', 'Montantes Knauf + placa ST + vidro temperado', 'm²', 780.00, 2.88, 'Largura 1,44 m · vidro 1,00 m acima do drywall'),
+      T('mar_porta_aco_ti', 'marcenaria', 'Porta de aço-carbono opaca (Sala de TI)', 'Aço-carbono + batente + maçaneta', 'un', 1_450.00, 1, 'Única saída da Sala de TI pro Pátio'),
+      T('ti_rack', 'dados', 'Rack de parede 19" 42U (Sala de TI)', 'Aço galvanizado + portas de tela perfurada', 'un', 1_850.00, 1, 'Home Lab · 4 servers + NAS'),
+      T('ti_nobreak', 'dados', 'Nobreak 3 kVA online (rack de TI)', 'APC / NHS / Sindora', 'un', 3_900.00, 1, 'Circuito C12 dedicado'),
+      T('ti_split', 'tomadas', 'Split 9.000 BTUs inverter (Sala de TI)', 'LG / Samsung / Daikin', 'un', 3_400.00, 1, 'Controle térmico do home lab'),
+      T('ti_bancada', 'marcenaria', 'Bancada de trabalho TI + bancada de reparos', 'MDF 18 mm + tampo antiderrapante', 'un', 1_900.00, 1, 'Alicate de solda, oscilloscópio e ferramentas'),
 
       // ---------- 15. PÁTIO, VARANDA E PAISAGISMO ----------
       T('ext_deck', 'externa', 'Deck de madeira da varanda', 'Cumaru / ipê / deck de compósito', 'm²', 320.00, (c) => c.layout.summary.deckArea + 12, ''),
