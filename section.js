@@ -732,6 +732,7 @@
             <span>Pago: <strong>${fmtBRL(actS)}</strong> (${actPct}%)</span>
           </div>
           <div class="stage-bar-track"><div class="stage-bar-fill" style="width:${pct}%"></div></div>
+          ${sb.nota ? `<div class="stage-bar-note">${sb.nota}</div>` : ''}
         </div>
       `;
     }).join('');
