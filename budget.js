@@ -81,7 +81,9 @@
     container_40hc: 15000.00,      // un (40ft HC usado · compra + frete até P&L + içamento munck, TUDO INCLUSO)
     pintura_pu_container: 4800.00, // un (jateamento Sa 2 R$ 6,44/m² + fundo epóxi R$ 69,44/l + PU R$ 350,66/3,6L · ~85 m² de fachada)
     cortes_requadros: 5500.00,     // vb (corte + metalon estrutural)
-    steel_frame_telhado: 690.00,   // m² (estrutura + telha sanduíche)
+    // Estrutura leve (380 kg no módulo, vão 3,50 m) + telha sanduíche EPS 50 mm + solda/montagem
+    // material R$ 271/m² + telha R$ 130/m² + M.O. R$ 154/m²
+    steel_frame_telhado: 555.00,   // m² (estrutura metálica leve + telha sanduíche EPS 50 mm + montagem)
     sf_autoportante: 2800.00,      // vb (3 pilares borda dir. + 2 sapatinhas + placa provisória)
     sobretelhado_containers: 295.00,// m² (sobre-telhado ventilado sobre containers)
     varanda_coberta: 740.00,       // m² (deck madeira + pilares + cobertura)
@@ -182,7 +184,7 @@
     };
     const fl = floorKeyMap[opts.floorSystem] || floorKeyMap.painel_wall;
     add('b_piso_sf', 4, fl[0], 'm²', 17.50, fl[1], { laborIncludedInUnit: true });
-    add('b_telhado_sf', 4, 'Esqueleto Light Steel Framing (5,00×3,50 m) + Tesouras', 'm²', layout.summary.steelArea, 'steel_frame_telhado', { laborIncludedInUnit: true });
+    add('b_telhado_sf', 4, 'Esqueleto Light Steel Framing (5,00×3,50 m) · 4 pórticos + telha EPS 50 mm', 'm²', layout.summary.steelArea, 'steel_frame_telhado', { laborIncludedInUnit: true });
     add('b_sf_autoport', 4, 'Sistema Auto-Portante SF (3 pilares borda dir. + 2 apoios + painel provisório)', 'vb', 1, 'sf_autoportante', { laborIncludedInUnit: true });
 
     // Etapa 5: +6 Sapatas Container 2 (Direito) + 4 Varanda
