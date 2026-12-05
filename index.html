@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f141b" />
+  <title>Projeto Interativo — Casa Container 40ft HC + Terreno 50×10m</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css?v=14" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./node_modules/three/build/three.module.js",
+        "three/addons/": "./node_modules/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Barra Superior -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">2×40'HC</div>
+        <div class="brand-text">
+          <h1>Casa Container + Terreno 50×10m</h1>
+          <span>8,38×12,19m · Varanda Coberta · Steel Frame · Garagem &amp; Orçamento</span>
+        </div>
+      </div>
+
+      <nav class="view-tabs" role="tablist" aria-label="Modos de visualização">
+        <button class="tab-btn active" data-view="2d" role="tab" aria-selected="true">Planta Casa 2D</button>
+        <button class="tab-btn" data-view="lot" role="tab" aria-selected="false">Terreno 50×10m</button>
+        <button class="tab-btn" data-view="3d" role="tab" aria-selected="false">Obra 3D</button>
+        <button class="tab-btn" data-view="section" role="tab" aria-selected="false">Engenharia</button>
+        <button class="tab-btn" data-view="budget" role="tab" aria-selected="false">Orçamento (R$)</button>
+      </nav>
+
+      <div class="toolbar-actions">
+        <button id="btnUndo" class="tool-btn" title="Desfazer última alteração (Ctrl+Z)" disabled>
+          ↶ Desfazer
+        </button>
+        <button id="btnNight" class="tool-btn" title="Alternar iluminação Dia / Noite">
+          <span class="dot-indicator"></span> Noite
+        </button>
+        <button id="btnEditFurn" class="tool-btn" title="Arrastar, girar ou adicionar móveis na planta">
+          Móveis
+        </button>
+        <button id="btnMeasure" class="tool-btn" title="Medir distâncias livres na planta">
+          Trena
+        </button>
+        <button id="btnSaveJson" class="tool-btn" title="Baixar backup completo do projeto (.json)">
+          Salvar .JSON
+        </button>
+        <button id="btnLoadJson" class="tool-btn" title="Carregar projeto salvo (.json)">
+          Abrir .JSON
+        </button>
+        <input type="file" id="inpLoadJson" accept=".json,application/json" class="hidden" />
+        <button id="btnExportSvg" class="tool-btn" title="Baixar planta 2D em SVG">
+          SVG
+        </button>
+        <button id="btnDossierPdf" class="tool-btn" title="Gerar Dossiê completo p/ cotação e imprimir PDF">
+          Dossiê PDF
+        </button>
+        <button id="btnToggleSidebar" class="tool-btn mobile-only" title="Abrir/fechar painel">
+          Painel
+        </button>
+      </div>
+    </header>
+
+    <!-- Conteúdo Principal -->
+    <main class="workspace">
+      <section class="viewport-area">
+        <!-- Vista 2D Casa -->
+        <div id="view2d" class="view-panel active">
+          <div id="canvas2dHost" class="svg-host"></div>
+
+          <div class="floating-controls bottom-left">
+            <button id="btnZoomIn" class="icon-btn" title="Aproximar (+)">+</button>
+            <button id="btnZoomOut" class="icon-btn" title="Afastar (-)">−</button>
+            <button id="btnZoomReset" class="icon-btn wide" title="Enquadrar planta inteira">Ajustar</button>
+          </div>
+
+          <div id="modeBanner" class="mode-banner hidden"></div>
+        </div>
+
+        <!-- Vista Terreno Completo 50x10m -->
+        <div id="viewLot" class="view-panel">
+          <div id="lot2dHost" class="svg-host"></div>
+          <div class="floating-controls bottom-left">
+            <button id="btnLotZoomIn" class="icon-btn">+</button>
+            <button id="btnLotZoomOut" class="icon-btn">−</button>
+            <button id="btnLotZoomReset" class="icon-btn wide">Ajustar Lote</button>
+            <button id="btnLotHydra" class="preset-btn active">Fluxo Hidráulico</button>
+            <button id="btnLotElec" class="preset-btn active">Cabeamento Elétrico</button>
+          </div>
+          <div class="mode-banner subtle">
+            Lote 10×50 m (500 m²) · Muros de alvenaria · Portão de correr único (4,40 m) · Garagem separada (5,80×6,00 m)
+          </div>
+        </div>
+
+        <!-- Vista 3D WebGL + Etapas da Obra -->
+        <div id="view3d" class="view-panel">
+          <canvas id="canvas3d"></canvas>
+
+          <div class="floating-controls top-left">
+            <button class="preset-btn active" data-preset="casa">Fachada &amp; Varanda</button>
+            <button class="preset-btn" data-preset="recepcao">Recepção</button>
+            <button class="preset-btn" data-preset="interior">Interior Sala/Coz.</button>
+            <button class="preset-btn" data-preset="cozinha">Ilha Cozinha</button>
+            <button class="preset-btn" data-preset="suite">Suíte &amp; Closet</button>
+            <button class="preset-btn" data-preset="steelframe">Steel Frame (Sem Telhas)</button>
+            <button class="preset-btn" data-preset="corredor">Passarela &amp; Cascata</button>
+            <button class="preset-btn" data-preset="terreno">Terreno 50×10m</button>
+            <button class="preset-btn" data-preset="garagem">Garagem &amp; Portão</button>
+            <button class="preset-btn" data-preset="sapatas">Sapatas</button>
+            <button class="preset-btn" data-preset="patio">Pátio</button>
+            <button class="preset-btn" data-preset="topo">Topo</button>
+            <button id="btnToggleRoof" class="preset-btn accent">Cortar Telhado</button>
+            <button id="btnFirstPerson" class="preset-btn accent" title="Caminhar em 1ª pessoa (1,65 m) usando WASD + mouse">1ª Pessoa</button>
+            <button id="btnPlumbingOnly" class="preset-btn accent" title="Isolar apenas a rede hidráulica, esgoto e ventilação em 3D">Encanamento 3D</button>
+            <button id="btnElectricalOnly" class="preset-btn accent" title="Isolar apenas eletrodutos, QDC, luzes e tomadas em 3D">Elétrica 3D</button>
+            <button id="btnShowOutlets" class="preset-btn active" title="Mostrar ou ocultar tomadas ABNT 3D nas paredes">Tomadas 3D</button>
+            <button id="btnSnap3d" class="preset-btn" title="Salvar imagem PNG limpa da vista 3D atual">Foto 3D</button>
+          </div>
+
+          <div id="solarControl3d" class="solar-control">
+            <div class="solar-head">
+              <strong>☀ Simulador Solar</strong>
+              <span id="valSolarReadout">10h30 · N 0°</span>
+            </div>
+            <div class="solar-sliders">
+              <label><span>Hora</span><input id="slSolarHour" type="range" min="6" max="18" step="0.25" value="10.5" /></label>
+              <label><span>Norte</span><input id="slNorthDeg" type="range" min="0" max="345" step="15" value="0" /></label>
+            </div>
+          </div>
+
+          <div id="fpHint3d" class="fp-hint hidden">
+            <span><strong>Modo 1ª Pessoa (1,65 m):</strong> WASD / Setas para caminhar · Arrastar mouse para olhar · Esc para sair</span>
+            <button id="btnExitFp" class="mini-btn accent">Sair</button>
+          </div>
+
+          <div id="tooltip3d" class="tooltip-3d hidden"></div>
+
+          <div id="plumbingLegend3d" class="plumbing-legend hidden">
+            <strong>Corte Hidráulico 3D (ABNT NBR 5626 / 8160 / 10844)</strong>
+            <div class="pl-items">
+              <span><i class="pl-dot" style="background:#0f766e"></i>Alimentação Rua Ø25</span>
+              <span><i class="pl-dot" style="background:#0369a1"></i>Barrilete Ø32</span>
+              <span><i class="pl-dot" style="background:#0284c7"></i>Água Fria Ø25/Ø20</span>
+              <span><i class="pl-dot" style="background:#92400e"></i>Esgoto Primário Ø100</span>
+              <span><i class="pl-dot" style="background:#94a3b8"></i>Esgoto Sec. Ø50</span>
+              <span><i class="pl-dot" style="background:#eab308"></i>Ventilação V1/V2 Ø50</span>
+              <span><i class="pl-dot" style="background:#dc2626"></i>Registros RG/R1–R4</span>
+              <span><i class="pl-dot" style="background:#38bdf8"></i>Pluvial Ø100</span>
+            </div>
+          </div>
+
+          <div id="electricalLegend3d" class="plumbing-legend hidden">
+            <strong>Corte Elétrico 3D (ABNT NBR 5410 · QDC 24 DIN + BEP)</strong>
+            <div class="pl-items">
+              <span><i class="pl-dot" style="background:#ef4444"></i>Entrada Rua 16 mm²</span>
+              <span><i class="pl-dot" style="background:#facc15"></i>C1/C2 Iluminação LED</span>
+              <span><i class="pl-dot" style="background:#38bdf8"></i>C3 TUGs Gerais 127V</span>
+              <span><i class="pl-dot" style="background:#a855f7"></i>C4 Escritório 20A</span>
+              <span><i class="pl-dot" style="background:#f97316"></i>C5/C6 Cozinha &amp; Ilha</span>
+              <span><i class="pl-dot" style="background:#dc2626"></i>C7/C8 Chuveiros 220V</span>
+              <span><i class="pl-dot" style="background:#22c55e"></i>C9/C10 Splits 220V</span>
+              <span><i class="pl-dot" style="background:#ec4899"></i>C11 Garagem/EV</span>
+            </div>
+          </div>
+
+          <!-- Simulador de Etapas da Construção -->
+          <div class="stepper-panel">
+            <div class="stepper-top">
+              <div class="stepper-pills" id="stagePills"></div>
+              <div class="stepper-nav">
+                <button id="btnStagePrev" class="mini-btn">◀ Anterior</button>
+                <button id="btnStagePlay" class="mini-btn accent">▶ Simular Obra</button>
+                <button id="btnStageNext" class="mini-btn">Próximo ▶</button>
+              </div>
+            </div>
+            <div class="stepper-body" id="stageDetails"></div>
+          </div>
+        </div>
+
+        <!-- Engenharia (Sapatas, Piso 5x3,5m, Corte & Áreas) -->
+        <div id="viewSection" class="view-panel section-scroll">
+          <div id="engineeringHost"></div>
+        </div>
+
+        <!-- Orçamento (R$) -->
+        <div id="viewBudget" class="view-panel section-scroll">
+          <div id="budgetHost"></div>
+        </div>
+      </section>
+
+      <!-- Painel Lateral Direito -->
+      <aside id="sidebar" class="sidebar">
+        <div class="kpi-strip">
+          <div class="kpi-box">
+            <span class="kpi-label">Casa Interna</span>
+            <strong id="kpiInternal">80,49 m²</strong>
+          </div>
+          <div class="kpi-box">
+            <span class="kpi-label">Varanda</span>
+            <strong id="kpiDeck">17,45 m²</strong>
+          </div>
+          <div class="kpi-box clickable" id="kpiBudgetBox" title="Abrir Orçamento detalhado">
+            <span class="kpi-label">Obra Est.</span>
+            <strong id="kpiBudget">R$ 0</strong>
+          </div>
+        </div>
+
+        <div id="warningsBox" class="warnings-box hidden"></div>
+
+        <div class="panel-section">
+          <div class="section-title">Inspetor (Ambiente / Terreno)</div>
+          <div id="roomInspector" class="inspector-card">
+            <p class="muted">Clique em qualquer cômodo ou elemento do terreno para ver dimensões e detalhes.</p>
+          </div>
+        </div>
+
+        <div id="furniturePanel" class="panel-section hidden">
+          <div class="section-title-row">
+            <span class="section-title">Edição de Móveis</span>
+            <button id="btnResetFurn" class="mini-btn">Restaurar</button>
+          </div>
+          <div id="selectedFurnBox" class="inspector-card compact">
+            <p class="muted">Arraste um móvel na planta ou clique para girar (R) e excluir (Del).</p>
+          </div>
+          <div class="catalog-grid" id="furnitureCatalog"></div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-title-row">
+            <span class="section-title">Ajustar Divisórias (m)</span>
+            <button id="btnResetConfig" class="mini-btn">Padrão</button>
+          </div>
+
+          <div class="slider-group">
+            <div class="group-badge left">Container Esquerdo · 12,19 m</div>
+
+            <label class="slider-row">
+              <div class="slider-head">
+                <span>Quarto (Suíte)</span>
+                <strong id="valLeftQuarto">3,50 m</strong>
+              </div>
+              <input id="slLeftQuarto" type="range" min="2.70" max="4.60" step="0.05" value="3.50" />
+            </label>
+
+            <label class="slider-row">
+              <div class="slider-head">
+                <span>Closet</span>
+                <strong id="valLeftCloset">2,00 m</strong>
+              </div>
+              <input id="slLeftCloset" type="range" min="1.50" max="3.20" step="0.05" value="2.00" />
+            </label>
+
+            <label class="slider-row">
+              <div class="slider-head">
+                <span>Banheiro (Vaso Sep.)</span>
+                <strong id="valLeftBanho">2,80 m</strong>
+              </div>
+              <input id="slLeftBanho" type="range" min="2.20" max="3.80" step="0.05" value="2.80" />
+            </label>
+
+            <div class="auto-remainder">
+              <span>Escritório Duplo (sobra)</span>
+              <strong id="valLeftEscritorio">3,89 m</strong>
+            </div>
+          </div>
+
+          <div class="slider-group">
+            <div class="group-badge right">Container Direito · 12,19 m</div>
+
+            <label class="slider-row">
+              <div class="slider-head">
+                <span>Cozinha</span>
+                <strong id="valRightCozinha">4,30 m</strong>
+              </div>
+              <input id="slRightCozinha" type="range" min="3.00" max="5.20" step="0.05" value="4.30" />
+            </label>
+
+            <label class="slider-row">
+              <div class="slider-head">
+                <span>Despensa de Alimentos</span>
+                <strong id="valRightDespensa">1,55 m</strong>
+              </div>
+              <input id="slRightDespensa" type="range" min="1.10" max="2.40" step="0.05" value="1.55" />
+            </label>
+
+            <label class="slider-row">
+              <div class="slider-head">
+                <span>Banheiro Social</span>
+                <strong id="valRightBanho">1,80 m</strong>
+              </div>
+              <input id="slRightBanho" type="range" min="1.50" max="2.80" step="0.05" value="1.80" />
+            </label>
+
+            <div class="auto-remainder">
+              <span>Quarto de Visitas (sobra)</span>
+              <strong id="valRightVisitas">4,54 m</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="section-title">Camadas da Planta 2D</div>
+          <div class="layers-list">
+            <label class="layer-toggle">
+              <input type="checkbox" data-layer="mobiliario" checked />
+              <span>Mobiliário &amp; Equipamentos</span>
+            </label>
+            <label class="layer-toggle">
+              <input type="checkbox" data-layer="cotas" checked />
+              <span>Cotas &amp; Medidas (m)</span>
+            </label>
+            <label class="layer-toggle">
+              <input type="checkbox" data-layer="paisagismo" checked />
+              <span>Paisagismo &amp; Pérgola</span>
+            </label>
+            <label class="layer-toggle">
+              <input type="checkbox" data-layer="sapatas" />
+              <span>Sapatas / Fundações</span>
+            </label>
+            <label class="layer-toggle">
+              <input type="checkbox" data-layer="circulacao" />
+              <span>Fluxos de Circulação</span>
+            </label>
+            <label class="layer-toggle">
+              <input type="checkbox" data-layer="hidraulica" checked />
+              <span>Hidráulica (Água &amp; Esgoto)</span>
+            </label>
+            <label class="layer-toggle">
+              <input type="checkbox" data-layer="eletrica" checked />
+              <span>Elétrica &amp; Pontos de Luz</span>
+            </label>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Modal Dossiê Completo para Cotação / PDF -->
+  <div id="dossierModal" class="dossier-modal hidden" role="dialog" aria-modal="true" aria-label="Dossiê para Cotação e PDF">
+    <div class="dossier-toolbar">
+      <strong>Dossiê Técnico &amp; Cotação da Obra</strong>
+      <div class="dossier-btns">
+        <button id="btnPrintDossier" class="tool-btn active">Imprimir / Salvar PDF</button>
+        <button id="btnCloseDossier" class="tool-btn">Fechar</button>
+      </div>
+    </div>
+    <div id="dossierContent" class="dossier-sheet"></div>
+  </div>
+
+  <script src="data.js?v=14"></script>
+  <script src="budget.js?v=14"></script>
+  <script src="renderer2d.js?v=14"></script>
+  <script src="lot2d.js?v=14"></script>
+  <script src="section.js?v=14"></script>
+  <script type="module" src="app.js?v=14"></script>
+</body>
+</html>

@@ -1,0 +1,1569 @@
+/**
+ * Renderizador SVG 2D interativo (1 metro = 100 unidades SVG)
+ */
+(function (root) {
+  'use strict';
+
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const U = 100; // 1 m = 100 SVG units
+
+  function el(tag, attrs, parent) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      for (const k of Object.keys(attrs)) {
+        node.setAttribute(k, String(attrs[k]));
+      }
+    }
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+
+  function fmtM(m) {
+    return m.toFixed(2).replace('.', ',') + ' m';
+  }
+
+  function fmtArea(a) {
+    return a.toFixed(2).replace('.', ',') + ' m²';
+  }
+
+  class Renderer2D {
+    constructor(hostEl, callbacks) {
+      this.host = hostEl;
+      this.cb = callbacks || {};
+      this.defaultVB = { x: -165, y: -265, w: 1170, h: 1975 };
+      this.vb = Object.assign({}, this.defaultVB);
+
+      this.layout = null;
+      this.footings = null;
+      this.furniture = [];
+      this.layers = {};
+      this.nightMode = false;
+      this.roomLights = {};
+      this.selectedRoomId = 'sala';
+      this.selectedFurnId = null;
+      this.editFurnMode = false;
+      this.measureMode = false;
+      this.measurePts = [];
+      this.measureHover = null;
+
+      this.dragState = null;
+      this._buildSvg();
+      this._bindEvents();
+    }
+
+    _buildSvg() {
+      this.host.innerHTML = '';
+      this.svg = el('svg', {
+        id: 'floorplanSvg',
+        viewBox: `${this.vb.x} ${this.vb.y} ${this.vb.w} ${this.vb.h}`,
+        preserveAspectRatio: 'xMidYMid meet',
+      }, this.host);
+
+      const defs = el('defs', {}, this.svg);
+
+      // Piso Madeira
+      const patWood = el('pattern', { id: 'patWood', width: 60, height: 18, patternUnits: 'userSpaceOnUse' }, defs);
+      el('rect', { width: 60, height: 18, fill: '#e6caa1' }, patWood);
+      el('path', { d: 'M0 0 H60 M0 9 H60 M30 0 V9 M10 9 V18 M48 9 V18', stroke: '#d2ae7c', 'stroke-width': 0.8, fill: 'none' }, patWood);
+
+      // Piso Cerâmico / Porcelanato
+      const patTile = el('pattern', { id: 'patTile', width: 45, height: 45, patternUnits: 'userSpaceOnUse' }, defs);
+      el('rect', { width: 45, height: 45, fill: '#f1f5f9' }, patTile);
+      el('path', { d: 'M0 0 H45 V45', stroke: '#cbd5e1', 'stroke-width': 0.9, fill: 'none' }, patTile);
+
+      // Piso Steel Frame (Concreto / Travertino claro)
+      const patSteel = el('pattern', { id: 'patSteel', width: 70, height: 70, patternUnits: 'userSpaceOnUse' }, defs);
+      el('rect', { width: 70, height: 70, fill: '#f4efe6' }, patSteel);
+      el('path', { d: 'M0 0 H70 V70', stroke: '#dfd6c7', 'stroke-width': 0.9, fill: 'none' }, patSteel);
+
+      // Piso Deck Externo
+      const patDeck = el('pattern', { id: 'patDeck', width: 90, height: 16, patternUnits: 'userSpaceOnUse' }, defs);
+      el('rect', { width: 90, height: 16, fill: '#c88c4b' }, patDeck);
+      el('path', { d: 'M0 0 H90 M0 8 H90 M45 0 V8 M20 8 V16', stroke: '#9f692f', 'stroke-width': 1, fill: 'none' }, patDeck);
+
+      // Grama Pátio
+      const patGrass = el('pattern', { id: 'patGrass', width: 40, height: 40, patternUnits: 'userSpaceOnUse' }, defs);
+      el('rect', { width: 40, height: 40, fill: '#6daa42' }, patGrass);
+      el('circle', { cx: 10, cy: 12, r: 1.5, fill: '#5b9633', opacity: 0.6 }, patGrass);
+      el('circle', { cx: 28, cy: 27, r: 1.8, fill: '#7ec04f', opacity: 0.55 }, patGrass);
+      el('circle', { cx: 34, cy: 8, r: 1.2, fill: '#4f852a', opacity: 0.5 }, patGrass);
+
+      // Corrugado Container Vertical
+      const patCorr = el('pattern', { id: 'patCorr', width: 10, height: 10, patternUnits: 'userSpaceOnUse' }, defs);
+      el('rect', { width: 10, height: 10, fill: '#2c333c' }, patCorr);
+      el('line', { x1: 5, y1: 0, x2: 5, y2: 10, stroke: '#4b5563', 'stroke-width': 2 }, patCorr);
+
+      // Gradiente Luz Quente (Modo Noite)
+      const radLight = el('radialGradient', { id: 'gradWarmLight', cx: '50%', cy: '50%', r: '50%' }, defs);
+      el('stop', { offset: '0%', 'stop-color': '#fde68a', 'stop-opacity': '0.58' }, radLight);
+      el('stop', { offset: '55%', 'stop-color': '#f59e0b', 'stop-opacity': '0.22' }, radLight);
+      el('stop', { offset: '100%', 'stop-color': '#f59e0b', 'stop-opacity': '0' }, radLight);
+
+      // Seta Entrada
+      const markerArrow = el('marker', {
+        id: 'arrowBlue',
+        viewBox: '0 0 10 10',
+        refX: 6,
+        refY: 5,
+        markerWidth: 6,
+        markerHeight: 6,
+        orient: 'auto-start-reverse',
+      }, defs);
+      el('path', { d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: '#0284c7' }, markerArrow);
+
+      const markerFlow = el('marker', {
+        id: 'arrowFlow',
+        viewBox: '0 0 10 10',
+        refX: 7,
+        refY: 5,
+        markerWidth: 5,
+        markerHeight: 5,
+        orient: 'auto',
+      }, defs);
+      el('path', { d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: '#0ea5e9' }, markerFlow);
+
+      const mkSupply = el('marker', { id: 'arrowSupply', viewBox: '0 0 10 10', refX: 7, refY: 5, markerWidth: 4.5, markerHeight: 4.5, orient: 'auto' }, defs);
+      el('path', { d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: '#0f766e' }, mkSupply);
+
+      const mkWater = el('marker', { id: 'arrowWater', viewBox: '0 0 10 10', refX: 7, refY: 5, markerWidth: 4.5, markerHeight: 4.5, orient: 'auto' }, defs);
+      el('path', { d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: '#0284c7' }, mkWater);
+
+      const mkSewage = el('marker', { id: 'arrowSewage', viewBox: '0 0 10 10', refX: 7, refY: 5, markerWidth: 4.5, markerHeight: 4.5, orient: 'auto' }, defs);
+      el('path', { d: 'M 0 1.5 L 9 5 L 0 8.5 z', fill: '#92400e' }, mkSewage);
+
+      this.gScene = el('g', { id: 'sceneRoot' }, this.svg);
+    }
+
+    _clientToWorld(clientX, clientY) {
+      const rect = this.svg.getBoundingClientRect();
+      const nx = (clientX - rect.left) / rect.width;
+      const ny = (clientY - rect.top) / rect.height;
+      const svgX = this.vb.x + nx * this.vb.w;
+      const svgY = this.vb.y + ny * this.vb.h;
+      return { x: svgX / U, y: svgY / U, svgX, svgY };
+    }
+
+    _applyViewBox() {
+      this.svg.setAttribute('viewBox', `${this.vb.x.toFixed(1)} ${this.vb.y.toFixed(1)} ${this.vb.w.toFixed(1)} ${this.vb.h.toFixed(1)}`);
+    }
+
+    zoomBy(factor, centerClientX, centerClientY) {
+      let cx = this.vb.x + this.vb.w / 2;
+      let cy = this.vb.y + this.vb.h / 2;
+      if (centerClientX !== undefined && centerClientY !== undefined) {
+        const pt = this._clientToWorld(centerClientX, centerClientY);
+        cx = pt.svgX;
+        cy = pt.svgY;
+      }
+      const newW = Math.max(260, Math.min(2800, this.vb.w * factor));
+      const newH = Math.max(380, Math.min(4000, this.vb.h * factor));
+      const rx = (cx - this.vb.x) / this.vb.w;
+      const ry = (cy - this.vb.y) / this.vb.h;
+      this.vb.w = newW;
+      this.vb.h = newH;
+      this.vb.x = cx - rx * newW;
+      this.vb.y = cy - ry * newH;
+      this._applyViewBox();
+    }
+
+    resetView() {
+      this.vb = Object.assign({}, this.defaultVB);
+      this._applyViewBox();
+    }
+
+    _bindEvents() {
+      this.svg.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.12 : 0.89;
+        this.zoomBy(factor, e.clientX, e.clientY);
+      }, { passive: false });
+
+      this.svg.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+
+        // Modo Trena
+        if (this.measureMode) {
+          const pt = this._clientToWorld(e.clientX, e.clientY);
+          const snapped = { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 };
+          if (this.measurePts.length >= 2) {
+            this.measurePts = [snapped];
+          } else {
+            this.measurePts.push(snapped);
+          }
+          this.measureHover = snapped;
+          this.render();
+          return;
+        }
+
+        // Verificar se clicou em um móvel no modo Edição
+        const furnEl = e.target.closest('[data-furn-id]');
+        if (this.editFurnMode && furnEl) {
+          const fid = furnEl.getAttribute('data-furn-id');
+          this.selectedFurnId = fid;
+          if (this.cb.onSelectFurniture) this.cb.onSelectFurniture(fid);
+          const item = this.furniture.find((f) => f.id === fid);
+          if (item) {
+            const pt = this._clientToWorld(e.clientX, e.clientY);
+            this.dragState = {
+              type: 'furn',
+              id: fid,
+              startX: pt.x,
+              startY: pt.y,
+              origX: item.x,
+              origY: item.y,
+              moved: false,
+            };
+            this.svg.setPointerCapture(e.pointerId);
+            this.render();
+            return;
+          }
+        }
+
+        // Caso contrário, preparar Pan ou clique em cômodo
+        const roomEl = e.target.closest('[data-room-id]');
+        this.dragState = {
+          type: 'pan',
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origVBX: this.vb.x,
+          origVBY: this.vb.y,
+          roomId: roomEl ? roomEl.getAttribute('data-room-id') : null,
+          moved: false,
+        };
+        this.svg.setPointerCapture(e.pointerId);
+      });
+
+      this.svg.addEventListener('pointermove', (e) => {
+        if (this.measureMode && this.measurePts.length === 1) {
+          const pt = this._clientToWorld(e.clientX, e.clientY);
+          this.measureHover = { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 };
+          this._renderMeasureOverlay();
+          return;
+        }
+
+        if (!this.dragState) return;
+
+        if (this.dragState.type === 'furn') {
+          const pt = this._clientToWorld(e.clientX, e.clientY);
+          const dx = pt.x - this.dragState.startX;
+          const dy = pt.y - this.dragState.startY;
+          if (Math.abs(dx) > 0.02 || Math.abs(dy) > 0.02) this.dragState.moved = true;
+          const item = this.furniture.find((f) => f.id === this.dragState.id);
+          if (item) {
+            item.x = Math.round((this.dragState.origX + dx) * 20) / 20;
+            item.y = Math.round((this.dragState.origY + dy) * 20) / 20;
+            this.render();
+          }
+        } else if (this.dragState.type === 'pan') {
+          const dxPx = e.clientX - this.dragState.startClientX;
+          const dyPx = e.clientY - this.dragState.startClientY;
+          if (Math.abs(dxPx) > 4 || Math.abs(dyPx) > 4) {
+            this.dragState.moved = true;
+            const rect = this.svg.getBoundingClientRect();
+            this.vb.x = this.dragState.origVBX - (dxPx / rect.width) * this.vb.w;
+            this.vb.y = this.dragState.origVBY - (dyPx / rect.height) * this.vb.h;
+            this._applyViewBox();
+          }
+        }
+      });
+
+      this.svg.addEventListener('pointerup', (e) => {
+        if (!this.dragState) return;
+        const st = this.dragState;
+        this.dragState = null;
+
+        if (st.type === 'furn' && st.moved && this.cb.onFurnitureChanged) {
+          this.cb.onFurnitureChanged();
+        } else if (st.type === 'pan' && !st.moved && st.roomId) {
+          this.selectedRoomId = st.roomId;
+          if (this.cb.onSelectRoom) this.cb.onSelectRoom(st.roomId);
+          this.render();
+        } else if (st.type === 'pan' && !st.moved && this.editFurnMode) {
+          this.selectedFurnId = null;
+          if (this.cb.onSelectFurniture) this.cb.onSelectFurniture(null);
+          this.render();
+        }
+      });
+    }
+
+    setState(state) {
+      this.layout = state.layout;
+      this.footings = state.footings || null;
+      this.furniture = state.furniture;
+      this.layers = state.layers;
+      this.nightMode = state.nightMode;
+      this.roomLights = state.roomLights || {};
+      this.selectedRoomId = state.selectedRoomId;
+      this.selectedFurnId = state.selectedFurnId;
+      this.editFurnMode = state.editFurnMode;
+      this.measureMode = state.measureMode;
+      if (!this.measureMode) {
+        this.measurePts = [];
+        this.measureHover = null;
+      }
+      this.render();
+    }
+
+    render() {
+      if (!this.layout) return;
+      const g = this.gScene;
+      g.innerHTML = '';
+
+      const b = this.layout.bounds;
+      const C = this.layout.constants;
+
+      // 0. Fundo da prancha / terreno externo
+      const bgFill = this.nightMode ? '#0b111a' : '#f8fafc';
+      el('rect', { x: -165, y: -265, width: 1170, height: 1975, fill: bgFill }, g);
+
+      // Área ajardinada frontal (Entrada Principal)
+      if (this.layers.paisagismo !== false) {
+        el('rect', {
+          x: -20,
+          y: b.gardenY0 * U,
+          width: (C.TOTAL_W + 0.40) * U,
+          height: C.GARDEN_LEN * U,
+          fill: 'url(#patGrass)',
+          rx: 4,
+        }, g);
+        // Caminho de pisadas na Entrada Principal
+        for (let i = 0; i < 3; i++) {
+          el('rect', {
+            x: 3.74 * U,
+            y: (b.gardenY0 + 0.14 + i * 0.32) * U,
+            width: 0.90 * U,
+            height: 0.22 * U,
+            fill: '#cbd5e1',
+            stroke: '#64748b',
+            'stroke-width': 1,
+            rx: 2,
+          }, g);
+        }
+      }
+
+      // 1. Pisos dos cômodos
+      const gFloors = el('g', { id: 'layerFloors' }, g);
+      for (const room of this.layout.rooms) {
+        const fillMap = {
+          wood: 'url(#patWood)',
+          tile: 'url(#patTile)',
+          steel: 'url(#patSteel)',
+          deck: 'url(#patDeck)',
+          grass: 'url(#patGrass)',
+          pergola: 'url(#patGrass)',
+        };
+        const rEl = el('rect', {
+          x: room.x0 * U,
+          y: room.y0 * U,
+          width: (room.x1 - room.x0) * U,
+          height: (room.y1 - room.y0) * U,
+          fill: fillMap[room.floor] || '#fff',
+          'data-room-id': room.id,
+          style: 'cursor:pointer',
+        }, gFloors);
+
+        // Destaque sutil do ambiente selecionado
+        if (room.id === this.selectedRoomId) {
+          el('rect', {
+            x: room.x0 * U + 2,
+            y: room.y0 * U + 2,
+            width: (room.x1 - room.x0) * U - 4,
+            height: (room.y1 - room.y0) * U - 4,
+            fill: 'rgba(56, 189, 248, 0.14)',
+            stroke: '#0284c7',
+            'stroke-width': 3,
+            'stroke-dasharray': '8 4',
+            'pointer-events': 'none',
+          }, gFloors);
+        }
+      }
+
+      // 2. Paisagismo (pisadas no pátio, árvore central, arbustos, pérgola)
+      if (this.layers.paisagismo !== false) {
+        this._renderLandscaping(g, b);
+      }
+
+      // 3. Subzonas do Banheiro Suíte (box / lavatório / WC) + corredor
+      this._renderSuiteBathZones(g, b);
+
+      // 4. Mobiliário
+      if (this.layers.mobiliario !== false) {
+        const gFurn = el('g', { id: 'layerFurniture' }, g);
+        for (const item of this.furniture) {
+          this._renderFurnitureItem(gFurn, item);
+        }
+      }
+
+      // 5. Paredes, Janelas, Portas e Pilares da Varanda
+      this._renderStructure(g, b);
+
+      // 5b. Sapatas / Fundações (camada opcional)
+      if (this.layers.sapatas && this.footings) {
+        this._renderFootings(g);
+      }
+
+      // 6. Fluxos de Circulação
+      if (this.layers.circulacao) {
+        this._renderCirculation(g, b);
+      }
+
+      // 7. Hidráulica
+      if (this.layers.hidraulica) {
+        this._renderPlumbing(g);
+      }
+
+      // 8. Elétrica
+      if (this.layers.eletrica) {
+        this._renderElectrical(g);
+      }
+
+      // 9. Pérgola (vigas aéreas sobre o topo do pátio)
+      if (this.layers.paisagismo !== false) {
+        this._renderPergolaBeams(g, b);
+      }
+
+      // 10. Iluminação Noturna (se Modo Noite ativo)
+      if (this.nightMode) {
+        this._renderNightOverlay(g, b);
+      }
+
+      // 11. Rótulos dos Cômodos (sempre legíveis acima do piso/móveis)
+      this._renderLabels(g, b);
+
+      // 12. Cotas e Medidas
+      if (this.layers.cotas !== false) {
+        this._renderDimensions(g, b, C);
+      }
+
+      // 13. Camada Trena
+      this.gMeasure = el('g', { id: 'layerMeasure' }, g);
+      this._renderMeasureOverlay();
+    }
+
+    _renderLandscaping(g, b) {
+      const gLand = el('g', { id: 'layerLandscaping', 'pointer-events': 'none' }, g);
+
+      // Calçada alta externa em U no Pátio Interno (+0,50 m no nível das portas) + escadinhas descendo para 0,00 m
+      const pw = this.layout.patioWalkway;
+      if (pw) {
+        for (const wing of pw.wings) {
+          el('rect', {
+            x: wing.x0 * U,
+            y: wing.y0 * U,
+            width: (wing.x1 - wing.x0) * U,
+            height: (wing.y1 - wing.y0) * U,
+            fill: 'url(#patDeck)',
+            stroke: '#784c1d',
+            'stroke-width': 1.4,
+          }, gLand);
+        }
+        // Degraus descendo (+0,50 m -> 0,00 m)
+        for (const st of pw.stairs) {
+          const w = (st.x1 - st.x0) * U;
+          const h = (st.yTop - st.yBottom) * U;
+          const sy = st.yBottom * U;
+          el('rect', {
+            x: st.x0 * U,
+            y: sy,
+            width: w,
+            height: h,
+            fill: '#d9a464',
+            stroke: '#784c1d',
+            'stroke-width': 1.3,
+          }, gLand);
+          const stepH = h / st.steps;
+          for (let i = 1; i < st.steps; i++) {
+            el('line', {
+              x1: st.x0 * U,
+              y1: sy + i * stepH,
+              x2: st.x1 * U,
+              y2: sy + i * stepH,
+              stroke: '#784c1d',
+              'stroke-width': 1.1,
+            }, gLand);
+          }
+          if (st.id === 'st_patio_main') {
+            const ts = el('text', {
+              x: ((st.x0 + st.x1) / 2) * U,
+              y: sy + h / 2 + 3,
+              'text-anchor': 'middle',
+              'font-size': 7.2,
+              'font-weight': 800,
+              fill: '#451a03',
+            }, gLand);
+            ts.textContent = 'DESCE ↑ (+0,50→0,00)';
+          }
+        }
+      }
+
+      // Árvore focal no centro do pátio rebaixado (clara da escadinha)
+      const tx = 4.19 * U;
+      const ty = 3.95 * U;
+      el('circle', { cx: tx + 10, cy: ty + 14, r: 78, fill: 'rgba(0,0,0,0.16)' }, gLand);
+      el('circle', { cx: tx, cy: ty, r: 74, fill: '#3f7d20', opacity: 0.92 }, gLand);
+      el('circle', { cx: tx - 20, cy: ty - 16, r: 52, fill: '#559e2b', opacity: 0.88 }, gLand);
+      el('circle', { cx: tx + 22, cy: ty - 12, r: 46, fill: '#65b336', opacity: 0.85 }, gLand);
+      el('circle', { cx: tx + 3, cy: ty + 18, r: 42, fill: '#4b8f24', opacity: 0.85 }, gLand);
+      el('circle', { cx: tx, cy: ty, r: 9, fill: '#6d4c3d' }, gLand);
+
+      // Arbustos jardim frontal (Entrada Principal)
+      const shrubs = [
+        [0.65, b.gardenY0 + 0.55, 28],
+        [1.35, b.gardenY0 + 0.60, 22],
+        [7.05, b.gardenY0 + 0.60, 24],
+        [7.72, b.gardenY0 + 0.55, 28],
+      ];
+      for (const [sx, sy, sr] of shrubs) {
+        el('circle', { cx: sx * U, cy: sy * U, r: sr, fill: '#2f6f26', opacity: 0.9 }, gLand);
+        el('circle', { cx: sx * U - 5, cy: sy * U - 5, r: sr * 0.65, fill: '#4ca638', opacity: 0.85 }, gLand);
+      }
+    }
+
+    _renderPergolaBeams(g, b) {
+      const gP = el('g', { id: 'layerPergola', 'pointer-events': 'none' }, g);
+      // Vigas longarinas laterais
+      el('rect', { x: b.midX0 * U, y: b.pergolaY0 * U, width: 12, height: (b.pergolaY1 - b.pergolaY0) * U, fill: '#7c4a21', opacity: 0.85 }, gP);
+      el('rect', { x: b.midX1 * U - 12, y: b.pergolaY0 * U, width: 12, height: (b.pergolaY1 - b.pergolaY0) * U, fill: '#7c4a21', opacity: 0.85 }, gP);
+      // Ripas transversais
+      for (let y = 0.14; y <= b.pergolaY1 - 0.10; y += 0.28) {
+        el('rect', {
+          x: b.midX0 * U,
+          y: y * U,
+          width: (b.midX1 - b.midX0) * U,
+          height: 8,
+          fill: '#925a2b',
+          stroke: '#5c3515',
+          'stroke-width': 0.8,
+          opacity: 0.85,
+        }, gP);
+      }
+    }
+
+    _renderSuiteBathZones(g, b) {
+      const gZ = el('g', { 'pointer-events': 'none' }, g);
+      // Sombreado sutil das áreas molhadas (Box Walk-in e Cabine WC fechada à esquerda)
+      el('rect', {
+        x: b.leftInX0 * U,
+        y: b.boxY0 * U,
+        width: (b.wetSplitX - b.leftInX0) * U,
+        height: (b.boxY1 - b.boxY0) * U,
+        fill: 'rgba(14, 165, 233, 0.09)',
+      }, gZ);
+      el('rect', {
+        x: b.leftInX0 * U,
+        y: b.wcY0 * U,
+        width: (b.wetSplitX - b.leftInX0) * U,
+        height: (b.wcY1 - b.wcY0) * U,
+        fill: 'rgba(148, 163, 184, 0.12)',
+      }, gZ);
+      // Espelho amplo iluminado na parede direita junto à bancada
+      el('rect', {
+        x: b.leftInX1 * U - 5,
+        y: (b.lavY0 + 0.08) * U,
+        width: 4,
+        height: (b.lavY1 - b.lavY0 - 0.16) * U,
+        fill: '#38bdf8',
+      }, gZ);
+    }
+
+    _renderFurnitureItem(parent, item) {
+      const cx = (item.x + item.w / 2) * U;
+      const cy = (item.y + item.h / 2) * U;
+      const w = item.w * U;
+      const h = item.h * U;
+      const x = -w / 2;
+      const y = -h / 2;
+
+      const grp = el('g', {
+        transform: `translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(${item.rot || 0})`,
+        'data-furn-id': item.id,
+        style: this.editFurnMode ? 'cursor:move' : 'cursor:pointer',
+      }, parent);
+
+      const stroke = '#334155';
+      const sw = 1.4;
+
+      switch (item.kind) {
+        case 'rug':
+          el('rect', { x, y, width: w, height: h, fill: '#ddd6ce', stroke: '#b8aea2', 'stroke-width': 1.2, rx: 4, opacity: 0.9 }, grp);
+          el('rect', { x: x + 8, y: y + 8, width: w - 16, height: h - 16, fill: 'none', stroke: '#c7bdb1', 'stroke-width': 1, 'stroke-dasharray': '4 3' }, grp);
+          break;
+
+        case 'bed_queen':
+          // Base / colchão
+          el('rect', { x, y, width: w, height: h, fill: '#f8fafc', stroke, 'stroke-width': sw, rx: 4 }, grp);
+          // Cabeceira
+          el('rect', { x, y, width: w, height: 10, fill: '#64748b', stroke, 'stroke-width': 1, rx: 2 }, grp);
+          // Travesseiros
+          el('rect', { x: x + 12, y: y + 14, width: w / 2 - 18, height: 34, fill: '#e2e8f0', stroke: '#94a3b8', 'stroke-width': 1, rx: 5 }, grp);
+          el('rect', { x: x + w / 2 + 6, y: y + 14, width: w / 2 - 18, height: 34, fill: '#e2e8f0', stroke: '#94a3b8', 'stroke-width': 1, rx: 5 }, grp);
+          // Edredom
+          el('rect', { x: x + 3, y: y + 62, width: w - 6, height: h - 65, fill: '#cbd5e1', stroke: '#94a3b8', 'stroke-width': 1, rx: 3 }, grp);
+          el('line', { x1: x + 3, y1: y + 76, x2: x + w - 3, y2: y + 76, stroke: '#94a3b8', 'stroke-width': 1 }, grp);
+          break;
+
+        case 'sofa3':
+          el('rect', { x, y, width: w, height: h, fill: '#94a3b8', stroke, 'stroke-width': sw, rx: 6 }, grp);
+          el('rect', { x: x + 4, y: y + 4, width: w - 8, height: 18, fill: '#64748b', stroke, 'stroke-width': 1, rx: 3 }, grp);
+          el('rect', { x: x + 4, y: y + 20, width: 16, height: h - 24, fill: '#64748b', stroke, 'stroke-width': 1, rx: 3 }, grp);
+          el('rect', { x: x + w - 20, y: y + 20, width: 16, height: h - 24, fill: '#64748b', stroke, 'stroke-width': 1, rx: 3 }, grp);
+          // Divisórias das 3 almofadas
+          const seg = (w - 40) / 3;
+          el('line', { x1: x + 20 + seg, y1: y + 22, x2: x + 20 + seg, y2: y + h - 3, stroke: '#475569', 'stroke-width': 1 }, grp);
+          el('line', { x1: x + 20 + seg * 2, y1: y + 22, x2: x + 20 + seg * 2, y2: y + h - 3, stroke: '#475569', 'stroke-width': 1 }, grp);
+          break;
+
+        case 'armchair':
+          el('rect', { x, y, width: w, height: h, fill: '#d6b384', stroke, 'stroke-width': sw, rx: 7 }, grp);
+          el('rect', { x: x + 5, y: y + 5, width: w - 10, height: 16, fill: '#b8905c', stroke, 'stroke-width': 1, rx: 4 }, grp);
+          el('rect', { x: x + 5, y: y + 18, width: 12, height: h - 24, fill: '#b8905c', stroke, 'stroke-width': 1, rx: 3 }, grp);
+          el('rect', { x: x + w - 17, y: y + 18, width: 12, height: h - 24, fill: '#b8905c', stroke, 'stroke-width': 1, rx: 3 }, grp);
+          break;
+
+        case 'double_desk':
+          el('rect', { x, y, width: w, height: h, fill: '#c99b66', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          // 2 Monitores + teclados (estação dupla)
+          for (const frac of [0.25, 0.75]) {
+            const my = y + h * frac;
+            el('rect', { x: x + 8, y: my - 26, width: 6, height: 52, fill: '#0f172a', rx: 1.5 }, grp);
+            el('rect', { x: x + 24, y: my - 16, width: 13, height: 32, fill: '#334155', rx: 2 }, grp);
+          }
+          break;
+
+        case 'office_chair':
+          el('circle', { cx: 0, cy: 0, r: Math.min(w, h) * 0.44, fill: '#334155', stroke: '#0f172a', 'stroke-width': 1.2 }, grp);
+          el('rect', { x: x + 6, y: y + 4, width: w - 12, height: 10, fill: '#1e293b', rx: 4 }, grp);
+          break;
+
+        case 'wardrobe':
+          el('rect', { x, y, width: w, height: h, fill: '#e8d7bc', stroke, 'stroke-width': sw, rx: 2 }, grp);
+          // Barra cabideiro e cabides estilizados
+          if (h >= w) {
+            el('line', { x1: 0, y1: y + 4, x2: 0, y2: y + h - 4, stroke: '#64748b', 'stroke-width': 1.6 }, grp);
+            for (let hy = y + 8; hy < y + h - 6; hy += 9) {
+              el('line', { x1: x + 4, y1: hy, x2: x + w - 4, y2: hy, stroke: '#94a3b8', 'stroke-width': 1.2 }, grp);
+            }
+          } else {
+            el('line', { x1: x + 4, y1: 0, x2: x + w - 4, y2: 0, stroke: '#64748b', 'stroke-width': 1.6 }, grp);
+            for (let hx = x + 8; hx < x + w - 6; hx += 9) {
+              el('line', { x1: hx, y1: y + 4, x2: hx, y2: y + h - 4, stroke: '#94a3b8', 'stroke-width': 1.2 }, grp);
+            }
+          }
+          break;
+
+        case 'dresser':
+          el('rect', { x, y, width: w, height: h, fill: '#d6be9c', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          el('line', { x1: x + 4, y1: y + 3, x2: x + w - 4, y2: y + 3, stroke: '#38bdf8', 'stroke-width': 2.2 }, grp);
+          el('rect', { x: x + 5, y: y + 7, width: w - 10, height: h - 10, fill: '#e7d3b3', stroke: '#94a3b8', 'stroke-width': 0.8, rx: 2 }, grp);
+          break;
+
+        case 'dining_table':
+          el('rect', { x, y, width: w, height: h, fill: '#c99b66', stroke, 'stroke-width': sw, rx: 6 }, grp);
+          el('rect', { x: x + 4, y: y + 4, width: w - 8, height: h - 8, fill: 'none', stroke: '#a46c3b', 'stroke-width': 0.9, rx: 4 }, grp);
+          el('circle', { cx: 0, cy: 0, r: 6, fill: '#e2e8f0', stroke: '#64748b', 'stroke-width': 1 }, grp);
+          break;
+
+        case 'dining_chair':
+          el('circle', { cx: 0, cy: 2, r: Math.min(w, h) * 0.42, fill: '#b8905c', stroke, 'stroke-width': 1.2 }, grp);
+          el('path', { d: `M ${x + 3} ${y + 8} Q 0 ${y - 2} ${x + w - 3} ${y + 8}`, fill: 'none', stroke: '#451a03', 'stroke-width': 3.5, 'stroke-linecap': 'round' }, grp);
+          break;
+
+        case 'pantry_shelf':
+          el('rect', { x, y, width: w, height: h, fill: '#e7d3b3', stroke: '#78350f', 'stroke-width': 1.2, rx: 2 }, grp);
+          for (let py = y + 10; py < y + h - 8; py += 16) {
+            el('circle', { cx: x + w * 0.35, cy: py, r: 4, fill: '#f59e0b', opacity: 0.85 }, grp);
+            el('rect', { x: x + w * 0.58, y: py - 4, width: 9, height: 8, fill: '#0284c7', rx: 1, opacity: 0.75 }, grp);
+          }
+          break;
+
+        case 'bookshelf':
+        case 'tv_console':
+          el('rect', { x, y, width: w, height: h, fill: item.kind === 'tv_console' ? '#334155' : '#b88958', stroke, 'stroke-width': sw, rx: 2 }, grp);
+          if (item.kind === 'tv_console') {
+            if (h > w) {
+              el('rect', { x: x + 4, y: y + 18, width: 6, height: h - 36, fill: '#0ea5e9', rx: 1.5 }, grp);
+            } else {
+              el('rect', { x: x + 14, y: y + 4, width: w - 28, height: 6, fill: '#0ea5e9', rx: 1.5 }, grp);
+            }
+          }
+          break;
+
+        case 'nightstand':
+          el('rect', { x, y, width: w, height: h, fill: '#d6be9c', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          el('circle', { cx: 0, cy: 0, r: 8, fill: '#fef3c7', stroke: '#d97706', 'stroke-width': 1 }, grp);
+          break;
+
+        case 'coffee_table':
+        case 'island':
+          el('rect', { x, y, width: w, height: h, fill: item.kind === 'island' ? '#e2e8f0' : '#c99b66', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          break;
+
+        case 'round_table':
+          el('circle', { cx: 0, cy: 0, r: w / 2, fill: '#d6b07c', stroke, 'stroke-width': sw }, grp);
+          break;
+
+        case 'stool':
+        case 'puff':
+          el('circle', { cx: 0, cy: 0, r: w / 2, fill: item.kind === 'stool' ? '#475569' : '#b8905c', stroke, 'stroke-width': 1.2 }, grp);
+          break;
+
+        case 'plant':
+          el('circle', { cx: 0, cy: 0, r: w / 2, fill: '#92400e', stroke: '#451a03', 'stroke-width': 1 }, grp);
+          el('circle', { cx: -4, cy: -3, r: w * 0.36, fill: '#22c55e', opacity: 0.9 }, grp);
+          el('circle', { cx: 5, cy: 4, r: w * 0.32, fill: '#16a34a', opacity: 0.9 }, grp);
+          break;
+
+        case 'shower':
+          el('rect', { x, y, width: w, height: h, fill: '#e0f2fe', stroke: '#0284c7', 'stroke-width': 1.3, rx: 2 }, grp);
+          el('line', { x1: x, y1: y, x2: x + w, y2: y + h, stroke: '#bae6fd', 'stroke-width': 1 }, grp);
+          el('line', { x1: x + w, y1: y, x2: x, y2: y + h, stroke: '#bae6fd', 'stroke-width': 1 }, grp);
+          el('circle', { cx: 0, cy: 0, r: 5, fill: '#0284c7' }, grp);
+          break;
+
+        case 'vanity':
+          el('rect', { x, y, width: w, height: h, fill: '#f8fafc', stroke, 'stroke-width': sw, rx: 2 }, grp);
+          el('ellipse', { cx: 2, cy: 0, rx: w * 0.32, ry: h * 0.28, fill: '#e0f2fe', stroke: '#64748b', 'stroke-width': 1.1 }, grp);
+          break;
+
+        case 'toilet':
+          el('rect', { x: x + 2, y: y + 2, width: w - 4, height: 15, fill: '#fff', stroke, 'stroke-width': 1.2, rx: 2 }, grp);
+          el('ellipse', { cx: 0, cy: 10, rx: w * 0.42, ry: h * 0.34, fill: '#fff', stroke, 'stroke-width': 1.3 }, grp);
+          el('ellipse', { cx: 0, cy: 11, rx: w * 0.26, ry: h * 0.22, fill: '#e2e8f0' }, grp);
+          break;
+
+        case 'kitchen_sink':
+          el('rect', { x, y, width: w, height: h, fill: '#e2e8f0', stroke, 'stroke-width': sw, rx: 2 }, grp);
+          el('rect', { x: x + 8, y: y + 14, width: w - 16, height: 42, fill: '#cbd5e1', stroke: '#64748b', 'stroke-width': 1.1, rx: 3 }, grp);
+          el('circle', { cx: 0, cy: y + 35, r: 3.5, fill: '#475569' }, grp);
+          break;
+
+        case 'kitchen_island':
+          // Ilha Central Gourmet: tampo em granito + cuba pia (metade superior) + cooktop 4 bocas + projeção coifa (inferior)
+          el('rect', { x, y, width: w, height: h, fill: '#cbd5e1', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          // Cuba inox + torneira
+          el('rect', { x: x + 5, y: y + 8, width: w - 10, height: h * 0.30, fill: '#e2e8f0', stroke: '#475569', 'stroke-width': 1.1, rx: 3 }, grp);
+          el('circle', { cx: 0, cy: y + 8 + h * 0.15, r: 3, fill: '#334155' }, grp);
+          // Cooktop 4 bocas
+          el('rect', { x: x + 4, y: y + h * 0.56, width: w - 8, height: h * 0.32, fill: '#1e293b', stroke: '#0f172a', 'stroke-width': 1.1, rx: 2 }, grp);
+          for (const [bx, by] of [[-w * 0.18, y + h * 0.65], [w * 0.18, y + h * 0.65], [-w * 0.18, y + h * 0.79], [w * 0.18, y + h * 0.79]]) {
+            el('circle', { cx: bx, cy: by, r: 4.5, fill: 'none', stroke: '#94a3b8', 'stroke-width': 1.2 }, grp);
+          }
+          // Projeção pontilhada da coifa de ilha suspensa
+          el('rect', { x: x - 2, y: y + h * 0.52, width: w + 4, height: h * 0.40, fill: 'none', stroke: '#0284c7', 'stroke-width': 1, 'stroke-dasharray': '4 3', rx: 3 }, grp);
+          break;
+
+        case 'oven_tower':
+          el('rect', { x, y, width: w, height: h, fill: '#334155', stroke: '#0f172a', 'stroke-width': sw, rx: 2 }, grp);
+          el('rect', { x: x + 3, y: y + 4, width: w - 6, height: 6, fill: '#94a3b8', rx: 1 }, grp);
+          el('circle', { cx: 0, cy: 0, r: 4, fill: '#f59e0b', opacity: 0.75 }, grp);
+          break;
+
+        case 'console_table':
+          el('rect', { x, y, width: w, height: h, fill: '#b47c48', stroke: '#451a03', 'stroke-width': sw, rx: 2 }, grp);
+          el('circle', { cx: -w * 0.25, cy: 0, r: 5, fill: '#e2e8f0', stroke: '#64748b', 'stroke-width': 1 }, grp);
+          el('rect', { x: x + w * 0.56, y: y + 3, width: w * 0.24, height: h - 6, fill: '#e2e8f0', stroke: '#94a3b8', 'stroke-width': 0.9, rx: 1.5 }, grp);
+          break;
+
+        case 'stove':
+          el('rect', { x, y, width: w, height: h, fill: '#1e293b', stroke: '#0f172a', 'stroke-width': sw, rx: 2 }, grp);
+          for (const [bx, by] of [[-12, -16], [12, -16], [-12, 16], [12, 16]]) {
+            el('circle', { cx: bx, cy: by, r: 9, fill: 'none', stroke: '#94a3b8', 'stroke-width': 1.4 }, grp);
+          }
+          break;
+
+        case 'fridge':
+          el('rect', { x, y, width: w, height: h, fill: '#cbd5e1', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          el('line', { x1: x + 4, y1: y + 4, x2: x + w - 4, y2: y + 4, stroke: '#64748b', 'stroke-width': 2 }, grp);
+          break;
+
+        default:
+          el('rect', { x, y, width: w, height: h, fill: '#cbd5e1', stroke, 'stroke-width': sw, rx: 3 }, grp);
+      }
+
+      if (this.editFurnMode && item.id === this.selectedFurnId) {
+        el('rect', {
+          x: x - 4,
+          y: y - 4,
+          width: w + 8,
+          height: h + 8,
+          fill: 'none',
+          stroke: '#0284c7',
+          'stroke-width': 2.2,
+          'stroke-dasharray': '5 3',
+          rx: 4,
+        }, grp);
+      }
+    }
+
+    _renderStructure(g, b) {
+      const gWalls = el('g', { id: 'layerStructure', 'pointer-events': 'none' }, g);
+
+      // Paredes dos Containers (casco metálico 10 cm)
+      const shellRects = [
+        // Container Esquerdo
+        { x: 0, y: 0, w: 0.10, h: 12.19 },
+        { x: 2.34, y: 0, w: 0.10, h: 12.19 },
+        { x: 0, y: 0, w: 2.44, h: 0.10 },
+        { x: 0, y: 12.09, w: 2.44, h: 0.10 },
+        // Container Direito
+        { x: 5.94, y: 0, w: 0.10, h: 12.19 },
+        { x: 8.28, y: 0, w: 0.10, h: 12.19 },
+        { x: 5.94, y: 0, w: 2.44, h: 0.10 },
+        { x: 5.94, y: 12.09, w: 2.44, h: 0.10 },
+      ];
+      for (const r of shellRects) {
+        el('rect', {
+          x: r.x * U,
+          y: r.y * U,
+          width: r.w * U,
+          height: r.h * U,
+          fill: 'url(#patCorr)',
+          stroke: '#111827',
+          'stroke-width': 1.2,
+        }, gWalls);
+      }
+
+      // Paredes do Steel Frame central (esquadria traseira p/ pátio + Recepção Frontal com entradas laterais)
+      el('rect', { x: b.midX0 * U, y: (b.steelY0 - 0.04) * U, width: (b.midX1 - b.midX0) * U, height: 8, fill: '#475569' }, gWalls);
+
+      // Recepção: Parede central fechada em drywall (3,39..4,99 em y=12,19) deixando 0,95 m abertos nas duas laterais
+      const rwX0 = b.recepWallX0 || (b.midX0 + 0.95);
+      const rwX1 = b.recepWallX1 || (b.midX1 - 0.95);
+      el('rect', {
+        x: rwX0 * U,
+        y: (b.steelY1 - 0.05) * U,
+        width: (rwX1 - rwX0) * U,
+        height: 10,
+        fill: '#1e293b',
+        stroke: '#0f172a',
+        'stroke-width': 1,
+      }, gWalls);
+
+      // Paredes externas fechadas em Steel Frame da Recepção (y = 13,19 + laterais 1,00 m), só com vão da porta central
+      const rdX0 = b.recepDoorX0 || (b.midX0 + 1.20);
+      const rdX1 = b.recepDoorX1 || (b.midX1 - 1.20);
+      const recY = b.recepY1 || (b.steelY1 + 1.00);
+      el('rect', { x: b.midX0 * U, y: (recY - 0.05) * U, width: (rdX0 - b.midX0) * U, height: 10, fill: '#475569', stroke: '#0f172a', 'stroke-width': 1.2 }, gWalls);
+      el('rect', { x: rdX1 * U, y: (recY - 0.05) * U, width: (b.midX1 - rdX1) * U, height: 10, fill: '#475569', stroke: '#0f172a', 'stroke-width': 1.2 }, gWalls);
+      for (const sx of [b.midX0, b.midX1]) {
+        el('rect', { x: (sx - 0.05) * U, y: b.steelY1 * U, width: 10, height: (recY - b.steelY1) * U, fill: '#475569', stroke: '#0f172a', 'stroke-width': 1.2 }, gWalls);
+        el('rect', { x: (sx - 0.05) * U, y: (recY - 0.05) * U, width: 10, height: 10, fill: '#1e293b' }, gWalls);
+      }
+      el('rect', { x: (rdX0 - 0.04) * U, y: (recY - 0.05) * U, width: 6, height: 10, fill: '#1e293b' }, gWalls);
+      el('rect', { x: (rdX1 - 0.02) * U, y: (recY - 0.05) * U, width: 6, height: 10, fill: '#1e293b' }, gWalls);
+
+      // Projeção da cobertura da Varanda Frontal Coberta + 4 pilares metálicos
+      el('rect', {
+        x: 0,
+        y: b.deckY0 * U,
+        width: this.layout.constants.TOTAL_W * U,
+        height: (b.deckY1 - b.deckY0) * U,
+        fill: 'none',
+        stroke: '#475569',
+        'stroke-width': 1.8,
+        'stroke-dasharray': '10 6',
+      }, gWalls);
+      for (const px of [0.25, 3.35, 5.03, 8.13]) {
+        el('rect', {
+          x: (px - 0.07) * U,
+          y: (b.deckY1 - 0.24) * U,
+          width: 14,
+          height: 14,
+          fill: '#1e293b',
+          stroke: '#94a3b8',
+          'stroke-width': 1,
+        }, gWalls);
+      }
+
+      // Paredes internas (divisórias)
+      for (const w of this.layout.interiorWalls) {
+        el('rect', {
+          x: w.x0 * U,
+          y: w.y0 * U,
+          width: (w.x1 - w.x0) * U,
+          height: (w.y1 - w.y0) * U,
+          fill: w.role === 'wet_partition' ? '#475569' : '#1e293b',
+        }, gWalls);
+      }
+
+      // Janelas
+      for (const win of this.layout.windows) {
+        if (win.orientation === 'horizontal') {
+          el('rect', {
+            x: win.x0 * U,
+            y: (win.y - 0.04) * U,
+            width: (win.x1 - win.x0) * U,
+            height: 8,
+            fill: '#bae6fd',
+            stroke: '#0284c7',
+            'stroke-width': 1.2,
+          }, gWalls);
+        } else {
+          el('rect', {
+            x: (win.x - 0.04) * U,
+            y: win.y0 * U,
+            width: 8,
+            height: (win.y1 - win.y0) * U,
+            fill: '#bae6fd',
+            stroke: '#0284c7',
+            'stroke-width': 1.2,
+          }, gWalls);
+        }
+      }
+
+      // Portas e Aberturas
+      for (const d of this.layout.doors) {
+        this._renderDoor(gWalls, d);
+      }
+    }
+
+    _renderDoor(gWalls, d) {
+      if (d.type === 'open_pass') {
+        if (d.orientation === 'horizontal') {
+          el('rect', {
+            x: d.x0 * U,
+            y: (d.y - 0.06) * U,
+            width: (d.x1 - d.x0) * U,
+            height: 12,
+            fill: '#f4efe6',
+          }, gWalls);
+          el('line', {
+            x1: d.x0 * U,
+            y1: d.y * U,
+            x2: d.x1 * U,
+            y2: d.y * U,
+            stroke: '#94a3b8',
+            'stroke-width': 1.2,
+            'stroke-dasharray': '4 3',
+          }, gWalls);
+        } else {
+          el('rect', {
+            x: (d.x - 0.02) * U,
+            y: d.y0 * U,
+            width: 14,
+            height: (d.y1 - d.y0) * U,
+            fill: '#f4efe6',
+          }, gWalls);
+        }
+        return;
+      }
+
+      if (d.type === 'slatted_wood_sliding') {
+        const w = (d.x1 - d.x0) * U;
+        const dy = d.y * U;
+        // Trilho superior contínuo metálico
+        el('line', { x1: d.x0 * U, y1: dy, x2: d.x1 * U, y2: dy, stroke: '#1e293b', 'stroke-width': 4 }, gWalls);
+        // 2 folhas deslizantes grandes em madeira ripada com frestas e vão central livre
+        const leafW = w * 0.38;
+        for (const [lx0, lyOff] of [[d.x0 * U + 2, -3.5], [d.x1 * U - leafW - 2, 3.5]]) {
+          el('rect', { x: lx0, y: dy + lyOff - 3, width: leafW, height: 6, fill: '#b45309', stroke: '#451a03', 'stroke-width': 1, rx: 1 }, gWalls);
+          for (let sx = lx0 + 4; sx < lx0 + leafW - 2; sx += 5) {
+            el('line', { x1: sx, y1: dy + lyOff - 3, x2: sx, y2: dy + lyOff + 3, stroke: '#fef3c7', 'stroke-width': 1.1 }, gWalls);
+          }
+        }
+        return;
+      }
+
+      if (d.type === 'glass_partition') {
+        const w = (d.x1 - d.x0) * U;
+        const dw = (d.doorX1 - d.doorX0) * U;
+        el('rect', { x: d.x0 * U, y: (d.y - 0.04) * U, width: w, height: 8, fill: '#e0f2fe', stroke: '#0284c7', 'stroke-width': 1.2 }, gWalls);
+        el('rect', { x: d.doorX0 * U, y: (d.y - 0.06) * U, width: dw, height: 12, fill: '#bae6fd', stroke: '#0369a1', 'stroke-width': 1.4 }, gWalls);
+        el('line', { x1: d.doorX0 * U + 2, y1: d.y * U - 1.5, x2: d.doorX0 * U + dw * 0.56, y2: d.y * U - 1.5, stroke: '#0c4a6e', 'stroke-width': 2.2 }, gWalls);
+        el('line', { x1: d.doorX0 * U + dw * 0.44, y1: d.y * U + 2.5, x2: d.doorX1 * U - 2, y2: d.y * U + 2.5, stroke: '#0c4a6e', 'stroke-width': 2.2 }, gWalls);
+        return;
+      }
+
+      if (d.type === 'sliding_glass') {
+        if (d.orientation === 'horizontal') {
+          const w = (d.x1 - d.x0) * U;
+          el('rect', { x: d.x0 * U, y: (d.y - 0.05) * U, width: w, height: 10, fill: '#e0f2fe', stroke: '#0284c7', 'stroke-width': 1.3 }, gWalls);
+          el('line', { x1: d.x0 * U, y1: d.y * U, x2: d.x0 * U + w * 0.55, y2: d.y * U, stroke: '#0369a1', 'stroke-width': 2.2 }, gWalls);
+          el('line', { x1: d.x0 * U + w * 0.45, y1: d.y * U + 3, x2: d.x1 * U, y2: d.y * U + 3, stroke: '#0369a1', 'stroke-width': 2.2 }, gWalls);
+        } else {
+          const h = (d.y1 - d.y0) * U;
+          el('rect', { x: (d.x - 0.05) * U, y: d.y0 * U, width: 10, height: h, fill: '#e0f2fe', stroke: '#0284c7', 'stroke-width': 1.3 }, gWalls);
+          el('line', { x1: d.x * U, y1: d.y0 * U, x2: d.x * U, y2: d.y0 * U + h * 0.55, stroke: '#0369a1', 'stroke-width': 2.2 }, gWalls);
+        }
+        return;
+      }
+
+      if (d.type === 'pocket') {
+        // Porta de correr embutida
+        el('rect', { x: d.x0 * U, y: (d.y - 0.05) * U, width: (d.x1 - d.x0) * U, height: 10, fill: '#f8fafc' }, gWalls);
+        el('line', { x1: d.x0 * U, y1: d.y * U, x2: (d.x0 + (d.x1 - d.x0) * 0.65) * U, y2: d.y * U, stroke: '#92400e', 'stroke-width': 3.5 }, gWalls);
+        return;
+      }
+
+      // Porta de abrir (swing)
+      if (d.orientation === 'horizontal') {
+        const len = (d.x1 - d.x0) * U;
+        el('rect', { x: d.x0 * U, y: (d.y - 0.06) * U, width: len, height: 12, fill: '#f8fafc' }, gWalls);
+        const hy = d.y * U;
+        let hx = d.x1 * U;
+        let leafX = hx;
+        let leafY = hy - len;
+        let arcD = '';
+        if (d.swingDir === 'up-right') {
+          hx = d.x0 * U;
+          leafX = hx;
+          leafY = hy - len;
+          arcD = `M ${d.x1 * U} ${hy} A ${len} ${len} 0 0 0 ${leafX} ${leafY}`;
+        } else if (d.swingDir === 'down-right') {
+          // Dobradiça à esquerda (x0), abre PARA FORA (+Y / varanda)
+          hx = d.x0 * U;
+          leafX = hx;
+          leafY = hy + len;
+          arcD = `M ${d.x1 * U} ${hy} A ${len} ${len} 0 0 1 ${leafX} ${leafY}`;
+        } else {
+          // up-left: dobradiça à direita, abre para cima no escritório
+          hx = d.x1 * U;
+          leafX = hx;
+          leafY = hy - len;
+          arcD = `M ${d.x0 * U} ${hy} A ${len} ${len} 0 0 1 ${leafX} ${leafY}`;
+        }
+        el('path', { d: arcD, fill: 'none', stroke: '#64748b', 'stroke-width': 1, 'stroke-dasharray': '4 3' }, gWalls);
+        el('line', { x1: hx, y1: hy, x2: leafX, y2: leafY, stroke: '#78350f', 'stroke-width': 3.2 }, gWalls);
+        return;
+      }
+
+      const len = (d.y1 - d.y0) * U;
+      el('rect', { x: (d.x - 0.06) * U, y: d.y0 * U, width: 12, height: len, fill: '#f8fafc' }, gWalls);
+      const hx = d.x * U;
+      let hy = d.y0 * U;
+      let leafX = hx;
+      let leafY = hy;
+      let arcD = '';
+
+      if (d.swingDir === 'left-down') {
+        hy = d.y0 * U;
+        leafX = hx - len;
+        leafY = hy;
+        arcD = `M ${leafX} ${leafY} A ${len} ${len} 0 0 0 ${hx} ${hy + len}`;
+      } else if (d.swingDir === 'right-down') {
+        hy = d.y0 * U;
+        leafX = hx + len;
+        leafY = hy;
+        arcD = `M ${leafX} ${leafY} A ${len} ${len} 0 0 1 ${hx} ${hy + len}`;
+      } else if (d.swingDir === 'right-up') {
+        hy = d.y1 * U;
+        leafX = hx + len;
+        leafY = hy;
+        arcD = `M ${leafX} ${leafY} A ${len} ${len} 0 0 0 ${hx} ${hy - len}`;
+      }
+
+      el('path', { d: arcD, fill: 'none', stroke: '#64748b', 'stroke-width': 1, 'stroke-dasharray': '4 3' }, gWalls);
+      el('line', { x1: hx, y1: hy, x2: leafX, y2: leafY, stroke: '#78350f', 'stroke-width': 3.2 }, gWalls);
+    }
+
+    _renderCirculation(g, b) {
+      const gCirc = el('g', { id: 'layerCirculation', 'pointer-events': 'none' }, g);
+      const paths = [
+        // Entrada central (porta p/ fora) -> Recepção -> divide para laterais -> Sala TV -> Estar -> Pátio
+        `M ${4.19 * U} ${14.5 * U} L ${4.19 * U} ${12.75 * U}`,
+        `M ${4.19 * U} ${12.75 * U} L ${2.92 * U} ${12.75 * U} L ${2.92 * U} ${11.75 * U} L ${3.65 * U} ${11.40 * U}`,
+        `M ${4.19 * U} ${12.75 * U} L ${5.46 * U} ${12.75 * U} L ${5.46 * U} ${11.75 * U} L ${4.65 * U} ${11.40 * U}`,
+        `M ${4.19 * U} ${11.2 * U} L ${4.19 * U} ${7.4 * U}`,
+        `M ${4.19 * U} ${7.4 * U} L ${2.85 * U} ${6.8 * U} L ${2.85 * U} ${2.9 * U} L ${2.2 * U} ${2.9 * U}`,
+        `M ${4.19 * U} ${7.4 * U} L ${5.55 * U} ${6.8 * U} L ${5.55 * U} ${2.9 * U} L ${6.2 * U} ${2.9 * U}`,
+        // Sala -> Suíte -> Closet -> Banheiro -> Escritório Duplo
+        `M ${3.6 * U} ${9.2 * U} L ${1.82 * U} ${9.2 * U} L ${1.82 * U} ${2.9 * U}`,
+        // Sala -> Cozinha & Banho Social
+        `M ${4.8 * U} ${9.5 * U} L ${7.0 * U} ${9.5 * U}`,
+        `M ${4.8 * U} ${7.7 * U} L ${6.7 * U} ${7.6 * U}`,
+      ];
+      for (const d of paths) {
+        el('path', {
+          d,
+          fill: 'none',
+          stroke: '#0ea5e9',
+          'stroke-width': 2.5,
+          'stroke-dasharray': '7 5',
+          'marker-end': 'url(#arrowFlow)',
+          opacity: 0.85,
+        }, gCirc);
+      }
+    }
+
+    _renderPlumbing(g) {
+      const gP = el('g', { id: 'layerPlumbing', 'pointer-events': 'none' }, g);
+      const pl = this.layout.plumbing;
+
+      // 1. Alimentação da Rua (Hidrômetro -> Torre nos fundos)
+      for (const l of pl.streetSupply || []) {
+        el('line', {
+          x1: l.x1 * U,
+          y1: l.y1 * U,
+          x2: l.x2 * U,
+          y2: l.y2 * U,
+          stroke: '#0f766e',
+          'stroke-width': 2.6,
+          'stroke-dasharray': '8 4',
+          'marker-end': 'url(#arrowSupply)',
+        }, gP);
+      }
+
+      // 2. Barrilete Ø32mm & Distribuição Água Fria vinda dos fundos (Ø25 / Ø20mm)
+      for (const l of pl.barrilete || []) {
+        el('line', {
+          x1: l.x1 * U,
+          y1: l.y1 * U,
+          x2: l.x2 * U,
+          y2: l.y2 * U,
+          stroke: '#0369a1',
+          'stroke-width': l.diam === 'Ø32' ? 4.2 : 3.2,
+          'marker-end': 'url(#arrowWater)',
+        }, gP);
+      }
+
+      // 2b. Espera Água Fria para Lavanderia no Fundão (Ø25mm)
+      for (const l of pl.laundryCold || []) {
+        el('line', {
+          x1: l.x1 * U,
+          y1: l.y1 * U,
+          x2: l.x2 * U,
+          y2: l.y2 * U,
+          stroke: '#0284c7',
+          'stroke-width': 2.8,
+          'stroke-dasharray': '5 3',
+          'marker-end': 'url(#arrowWater)',
+        }, gP);
+      }
+      if (pl.laundryCold && pl.laundryCold.length) {
+        const last = pl.laundryCold[pl.laundryCold.length - 1];
+        const tl = el('text', { x: last.x2 * U + 6, y: last.y2 * U + 4, 'font-size': 8.2, 'font-weight': 800, fill: '#0369a1' }, gP);
+        tl.textContent = '↑ Espera Lavanderia (Fundão · Ø25 + Esgoto Ø100)';
+      }
+
+      for (const l of pl.coldLines || []) {
+        el('line', {
+          x1: l.x1 * U,
+          y1: l.y1 * U,
+          x2: l.x2 * U,
+          y2: l.y2 * U,
+          stroke: '#0284c7',
+          'stroke-width': l.diam === 'Ø25' ? 3.2 : 2.1,
+          'marker-end': l.diam === 'Ø25' ? 'url(#arrowWater)' : '',
+        }, gP);
+      }
+
+      // 3. Esgoto Sanitário (retorno p/ CG, CIs e Fossa nos fundos)
+      for (const l of pl.drainLines || []) {
+        el('line', {
+          x1: l.x1 * U,
+          y1: l.y1 * U,
+          x2: l.x2 * U,
+          y2: l.y2 * U,
+          stroke: '#92400e',
+          'stroke-width': 3.2,
+          'stroke-dasharray': '6 3',
+          'marker-end': 'url(#arrowSewage)',
+        }, gP);
+      }
+
+      // 4. Torre Caixa d'Água 2.000 L nos fundos
+      if (pl.waterTower) {
+        const wt = pl.waterTower;
+        const cx = wt.x * U;
+        const cy = wt.y * U;
+        el('rect', { x: cx - 42, y: cy - 42, width: 84, height: 84, fill: 'rgba(14, 165, 233, 0.14)', stroke: '#0369a1', 'stroke-width': 1.5, 'stroke-dasharray': '4 2', rx: 6 }, gP);
+        el('circle', { cx, cy, r: 34, fill: '#0284c7', stroke: '#0c4a6e', 'stroke-width': 2.2 }, gP);
+        el('circle', { cx, cy, r: 22, fill: '#38bdf8', stroke: '#e0f2fe', 'stroke-width': 1.2 }, gP);
+        const tw1 = el('text', { x: cx, y: cy - 2, 'text-anchor': 'middle', 'font-size': 8.5, 'font-weight': 800, fill: '#082f49' }, gP);
+        tw1.textContent = 'CX. ÁGUA';
+        const tw2 = el('text', { x: cx, y: cy + 9, 'text-anchor': 'middle', 'font-size': 8.5, 'font-weight': 800, fill: '#082f49' }, gP);
+        tw2.textContent = '2.000 L';
+        const tw3 = el('text', { x: cx + 48, y: cy - 6, 'font-size': 9.5, 'font-weight': 800, fill: '#0369a1' }, gP);
+        tw3.textContent = 'Torre Fundos (H=4,5m)';
+        const tw4 = el('text', { x: cx + 48, y: cy + 8, 'font-size': 8.5, 'font-weight': 700, fill: '#0f766e' }, gP);
+        tw4.textContent = '← Alimentação Ø25mm (Rua)';
+      }
+
+      // 5. Registros de Gaveta (RG, R1, R2, R3)
+      for (const v of pl.valves || []) {
+        const vx = v.x * U;
+        const vy = v.y * U;
+        el('circle', { cx: vx, cy: vy, r: 10, fill: '#ef4444', stroke: '#fff', 'stroke-width': 1.4 }, gP);
+        const tv = el('text', { x: vx, y: vy + 3, 'text-anchor': 'middle', 'font-size': 8, 'font-weight': 800, fill: '#fff' }, gP);
+        tv.textContent = v.label;
+      }
+
+      // 6. Caixa de Gordura (CG), Caixas de Inspeção (CI-1..3) e Ventilação (V1/V2)
+      const cg = pl.greaseTrap;
+      if (cg) {
+        el('circle', { cx: cg.x * U, cy: cg.y * U, r: 12, fill: '#fef3c7', stroke: '#b45309', 'stroke-width': 1.8 }, gP);
+        const t = el('text', { x: cg.x * U, y: cg.y * U + 3, 'text-anchor': 'middle', 'font-size': 8.5, 'font-weight': 800, fill: '#78350f' }, gP);
+        t.textContent = cg.label;
+      }
+      for (const ci of pl.inspectionBoxes || []) {
+        el('rect', { x: ci.x * U - 12, y: ci.y * U - 12, width: 24, height: 24, fill: '#e2e8f0', stroke: '#475569', 'stroke-width': 1.6 }, gP);
+        const t = el('text', { x: ci.x * U, y: ci.y * U + 3, 'text-anchor': 'middle', 'font-size': 7.5, 'font-weight': 800, fill: '#0f172a' }, gP);
+        t.textContent = ci.label;
+      }
+      const ci3 = (pl.inspectionBoxes || []).find((c) => c.label === 'CI-3');
+      if (ci3) {
+        const tf = el('text', { x: ci3.x * U + 16, y: ci3.y * U + 4, 'text-anchor': 'start', 'font-size': 9, 'font-weight': 800, fill: '#92400e' }, gP);
+        tf.textContent = '↓ Fossa 1.500L + Sumidouro (Frente 44,8m)';
+      }
+      for (const vt of pl.vents || []) {
+        el('circle', { cx: vt.x * U, cy: vt.y * U, r: 8, fill: '#fde68a', stroke: '#a16207', 'stroke-width': 1.2 }, gP);
+        const tvt = el('text', { x: vt.x * U, y: vt.y * U + 2.5, 'text-anchor': 'middle', 'font-size': 6.5, 'font-weight': 800, fill: '#713f12' }, gP);
+        tvt.textContent = vt.label;
+      }
+    }
+
+    _renderElectrical(g) {
+      const gE = el('g', { id: 'layerElectrical', 'pointer-events': 'none' }, g);
+      const elSpec = this.layout.electrical;
+
+      // 1. Eletrodutos partindo do QDC para todos os cômodos
+      for (const rt of elSpec.conduitRoutes || []) {
+        const pts = rt.points.map(([px, py]) => `${px * U},${py * U}`).join(' ');
+        el('polyline', {
+          points: pts,
+          fill: 'none',
+          stroke: '#d97706',
+          'stroke-width': 2.0,
+          'stroke-dasharray': '6 3',
+          opacity: 0.85,
+        }, gE);
+        const mid = rt.points[Math.min(1, rt.points.length - 1)];
+        const tc = el('text', {
+          x: mid[0] * U + 4,
+          y: mid[1] * U - 4,
+          'font-size': 7.5,
+          'font-weight': 800,
+          fill: '#b45309',
+        }, gE);
+        tc.textContent = rt.circuit;
+      }
+
+      // 2. QDC + BEP (Equipotencialização do chassi metálico dos 2 containers)
+      const qdc = elSpec.panel;
+      el('rect', { x: qdc.x * U - 12, y: qdc.y * U - 7, width: 24, height: 14, fill: '#facc15', stroke: '#854d0e', 'stroke-width': 1.4, rx: 2 }, gE);
+      const t = el('text', { x: qdc.x * U, y: qdc.y * U + 3, 'text-anchor': 'middle', 'font-size': 8, 'font-weight': 800, fill: '#422006' }, gE);
+      t.textContent = 'QDC';
+
+      if (elSpec.bepGrounding) {
+        const bep = elSpec.bepGrounding;
+        el('rect', { x: bep.x * U - 10, y: bep.y * U - 6, width: 20, height: 12, fill: '#22c55e', stroke: '#14532d', 'stroke-width': 1.2, rx: 2 }, gE);
+        const tb = el('text', { x: bep.x * U, y: bep.y * U + 2.5, 'text-anchor': 'middle', 'font-size': 7, 'font-weight': 800, fill: '#fff' }, gE);
+        tb.textContent = 'BEP';
+      }
+
+      // 3. Pontos de Iluminação
+      for (const pt of elSpec.lights) {
+        el('circle', { cx: pt.x * U, cy: pt.y * U, r: 8, fill: '#fef08a', stroke: '#ca8a04', 'stroke-width': 1.4 }, gE);
+        el('line', { x1: pt.x * U - 5, y1: pt.y * U - 5, x2: pt.x * U + 5, y2: pt.y * U + 5, stroke: '#ca8a04', 'stroke-width': 1.2 }, gE);
+        el('line', { x1: pt.x * U + 5, y1: pt.y * U - 5, x2: pt.x * U - 5, y2: pt.y * U + 5, stroke: '#ca8a04', 'stroke-width': 1.2 }, gE);
+      }
+
+      // 4. Tomadas ABNT NBR 5410 (Baixa = contornada, Média = meio preenchida, Alta = cheia)
+      for (const o of elSpec.outlets) {
+        const ox = o.x * U;
+        const oy = o.y * U;
+        const fillCol = o.height === 'alta' ? '#dc2626' : o.height === 'media' ? '#f59e0b' : '#ffffff';
+        el('polygon', {
+          points: `${ox - 5.5},${oy + 4.5} ${ox + 5.5},${oy + 4.5} ${ox},${oy - 5.5}`,
+          fill: fillCol,
+          stroke: '#b91c1c',
+          'stroke-width': 1.3,
+        }, gE);
+        if (o.type === 'TUE' || o.powerVA >= 600) {
+          const to = el('text', {
+            x: ox + 7,
+            y: oy + 3,
+            'font-size': 6.5,
+            'font-weight': 800,
+            fill: '#991b1b',
+          }, gE);
+          to.textContent = o.circuit;
+        }
+      }
+    }
+
+    _renderNightOverlay(g, b) {
+      const gN = el('g', { id: 'layerNight', 'pointer-events': 'none' }, g);
+      el('rect', {
+        x: -20,
+        y: -20,
+        width: (this.layout.constants.TOTAL_W + 0.4) * U,
+        height: (b.gardenY1 + 0.3) * U,
+        fill: '#020617',
+        opacity: 0.42,
+      }, gN);
+
+      for (const pt of this.layout.electrical.lights) {
+        const isOn = this.roomLights[pt.roomId] !== false;
+        if (!isOn) continue;
+        el('circle', {
+          cx: pt.x * U,
+          cy: pt.y * U,
+          r: pt.r * U,
+          fill: 'url(#gradWarmLight)',
+        }, gN);
+        el('circle', {
+          cx: pt.x * U,
+          cy: pt.y * U,
+          r: 4,
+          fill: '#fef3c7',
+        }, gN);
+      }
+    }
+
+    _renderLabels(g, b) {
+      const gL = el('g', { id: 'layerLabels', 'pointer-events': 'none' }, g);
+
+      for (const room of this.layout.rooms) {
+        const cx = ((room.x0 + room.x1) / 2) * U;
+        let cy = ((room.y0 + room.y1) / 2) * U;
+
+        if (room.id === 'banheiro_suite') {
+          // Desenhar rótulo no corredor reto entre as cabines e a bancada direita
+          const corrX = ((b.wetSplitX + (b.lavX0 || room.inX1 - 0.48)) / 2) * U;
+          this._drawBadge(gL, corrX, cy, room.shortName, fmtArea(room.grossArea), 9.5);
+          // Sub-rótulos das 3 áreas (Box / Pia / WC)
+          for (const sz of room.subZones) {
+            const scx = ((sz.x0 + sz.x1) / 2) * U;
+            const scy = ((sz.y0 + sz.y1) / 2) * U;
+            const st = el('text', {
+              x: scx,
+              y: scy + 3,
+              'text-anchor': 'middle',
+              'font-size': 9.0,
+              'font-weight': 700,
+              fill: this.nightMode ? '#f8fafc' : '#0f172a',
+              stroke: this.nightMode ? '#0f172a' : '#fff',
+              'stroke-width': 2.5,
+              'paint-order': 'stroke',
+            }, gL);
+            st.textContent = sz.id === 'wc_cabine' ? 'VASO (WC)' : sz.id === 'banho_box' ? 'BOX AMPL.' : 'PIA';
+          }
+          continue;
+        }
+
+        if (room.id === 'sala') {
+          this._drawBadge(gL, cx, (b.steelY0 + 0.36) * U, 'Sala Estar / Jantar', 'Porta madeira ripada p/ TV', 10.5);
+          this._drawBadge(gL, cx, (b.salaSplitY + 0.36) * U, 'Sala de TV', `5,00 × 3,50 m · ${fmtArea(room.grossArea)}`, 10.5);
+          continue;
+        }
+
+        if (room.id === 'patio') {
+          this._drawBadge(gL, cx, (b.patioY0 + 1.15) * U, 'Pátio Interno', `Aberto · ${fmtArea(this.layout.summary.patioTotalArea)}`, 11.5);
+          continue;
+        }
+
+        if (room.id === 'pergola') {
+          this._drawBadge(gL, cx, cy, 'Pérgola', 'entre containers', 11);
+          continue;
+        }
+
+        if (room.id === 'recepcao') {
+          this._drawBadge(gL, cx, ((b.recepY0 || b.steelY1) + 0.66) * U, 'Recepção', '3,50 × 1,00 m · 3,50 m²', 9.5);
+          continue;
+        }
+
+        if (room.id === 'deck') {
+          this._drawBadge(gL, 7.16 * U, ((b.recepY0 || b.steelY1) + 1.25) * U, 'Varanda Coberta', fmtArea(room.grossArea), 10.5);
+          continue;
+        }
+
+        this._drawBadge(gL, cx, cy, room.shortName, `${fmtM(room.length)} · ${fmtArea(room.grossArea)}`, 11);
+      }
+
+      // Entrada Principal
+      const entT = el('text', {
+        x: 4.19 * U,
+        y: (b.gardenY1 + 0.34) * U,
+        'text-anchor': 'middle',
+        'font-size': 15,
+        'font-weight': 800,
+        fill: this.nightMode ? '#f8fafc' : '#0f172a',
+      }, gL);
+      entT.textContent = 'ENTRADA PRINCIPAL';
+      el('line', {
+        x1: 4.19 * U,
+        y1: (b.gardenY1 + 0.14) * U,
+        x2: 4.19 * U,
+        y2: (b.gardenY0 + 0.90) * U,
+        stroke: '#ef4444',
+        'stroke-width': 3.5,
+        'marker-end': 'url(#arrowBlue)',
+      }, gL);
+    }
+
+    _drawBadge(parent, x, y, title, sub, fontSize) {
+      const boxW = Math.max(title.length * (fontSize * 0.62), sub.length * 6.2) + 18;
+      const boxH = 31;
+      el('rect', {
+        x: x - boxW / 2,
+        y: y - boxH / 2,
+        width: boxW,
+        height: boxH,
+        rx: 5,
+        fill: this.nightMode ? 'rgba(15,23,42,0.82)' : 'rgba(255,255,255,0.86)',
+        stroke: this.nightMode ? 'rgba(148,163,184,0.35)' : 'rgba(15,23,42,0.18)',
+        'stroke-width': 1,
+      }, parent);
+
+      const t1 = el('text', {
+        x,
+        y: y - 2,
+        'text-anchor': 'middle',
+        'font-size': fontSize,
+        'font-weight': 700,
+        fill: this.nightMode ? '#f8fafc' : '#0f172a',
+      }, parent);
+      t1.textContent = title;
+
+      const t2 = el('text', {
+        x,
+        y: y + 10.5,
+        'text-anchor': 'middle',
+        'font-size': 9.5,
+        'font-weight': 600,
+        fill: this.nightMode ? '#94a3b8' : '#475569',
+      }, parent);
+      t2.textContent = sub;
+    }
+
+    _renderDimensions(g, b, C) {
+      const gD = el('g', { id: 'layerDimensions', 'pointer-events': 'none' }, g);
+
+      // Cotas horizontais no topo
+      this._dimH(gD, 0, C.TOTAL_W, -0.95, '8,38 m (Total)', true);
+      this._dimH(gD, 0, b.leftX1, -0.45, '2,44 m');
+      this._dimH(gD, b.midX0, b.midX1, -0.45, '3,50 m');
+      this._dimH(gD, b.rightX0, b.rightX1, -0.45, '2,44 m');
+
+      // Cotas por cômodo à esquerda
+      const leftRooms = this.layout.rooms.filter((r) => r.side === 'left');
+      for (const r of leftRooms) {
+        this._dimV(gD, r.y0, r.y1, -0.45, fmtM(r.length));
+      }
+      this._dimV(gD, 0, C.CONTAINER_LEN, -1.05, '12,19 m', true);
+
+      // Cotas por cômodo à direita
+      const rightRooms = this.layout.rooms.filter((r) => r.side === 'right');
+      for (const r of rightRooms) {
+        this._dimV(gD, r.y0, r.y1, C.TOTAL_W + 0.45, fmtM(r.length));
+      }
+      this._dimV(gD, b.patioY0 - C.PERGOLA_LEN, b.patioY1, C.TOTAL_W + 1.05, '7,19 m (Pátio)');
+      this._dimV(gD, b.steelY0, b.steelY1, C.TOTAL_W + 1.05, '5,00 m (Sala)');
+      this._dimV(gD, b.deckY0, b.deckY1, C.TOTAL_W + 0.45, '2,50 m (Varanda)');
+    }
+
+    _renderFootings(g) {
+      const gF = el('g', { id: 'layerFootings', 'pointer-events': 'none' }, g);
+      for (const f of this.footings.houseFootings) {
+        const bw = f.b * U;
+        const bl = f.l * U;
+        const pw = f.pier * U;
+        const fx = f.x * U;
+        const fy = f.y * U;
+        el('rect', {
+          x: fx - bw / 2,
+          y: fy - bl / 2,
+          width: bw,
+          height: bl,
+          fill: 'rgba(14, 165, 233, 0.14)',
+          stroke: '#0284c7',
+          'stroke-width': 1.8,
+          'stroke-dasharray': '5 3',
+        }, gF);
+        el('rect', {
+          x: fx - pw / 2,
+          y: fy - pw / 2,
+          width: pw,
+          height: pw,
+          fill: '#64748b',
+          stroke: '#0f172a',
+          'stroke-width': 1.2,
+        }, gF);
+        const t = el('text', {
+          x: fx,
+          y: fy - bl / 2 - 4,
+          'text-anchor': 'middle',
+          'font-size': 9.5,
+          'font-weight': 800,
+          fill: '#0369a1',
+        }, gF);
+        t.textContent = `${f.id} (${Math.round(f.b * 100)}×${Math.round(f.l * 100)})`;
+      }
+    }
+
+    _dimH(parent, x0, x1, y, text, bold) {
+      const col = this.nightMode ? '#60a5fa' : '#1d4ed8';
+      el('line', { x1: x0 * U, y1: y * U, x2: x1 * U, y2: y * U, stroke: col, 'stroke-width': bold ? 2 : 1.3 }, parent);
+      el('line', { x1: x0 * U, y1: (y - 0.12) * U, x2: x0 * U, y2: (y + 0.12) * U, stroke: col, 'stroke-width': 1.5 }, parent);
+      el('line', { x1: x1 * U, y1: (y - 0.12) * U, x2: x1 * U, y2: (y + 0.12) * U, stroke: col, 'stroke-width': 1.5 }, parent);
+      const t = el('text', {
+        x: ((x0 + x1) / 2) * U,
+        y: (y - 0.10) * U,
+        'text-anchor': 'middle',
+        'font-size': bold ? 13 : 11,
+        'font-weight': bold ? 800 : 700,
+        fill: col,
+      }, parent);
+      t.textContent = text;
+    }
+
+    _dimV(parent, y0, y1, x, text, bold) {
+      const col = this.nightMode ? '#60a5fa' : '#1d4ed8';
+      el('line', { x1: x * U, y1: y0 * U, x2: x * U, y2: y1 * U, stroke: col, 'stroke-width': bold ? 2 : 1.3 }, parent);
+      el('line', { x1: (x - 0.12) * U, y1: y0 * U, x2: (x + 0.12) * U, y2: y0 * U, stroke: col, 'stroke-width': 1.5 }, parent);
+      el('line', { x1: (x - 0.12) * U, y1: y1 * U, x2: (x + 0.12) * U, y2: y1 * U, stroke: col, 'stroke-width': 1.5 }, parent);
+      const mx = x * U;
+      const my = ((y0 + y1) / 2) * U;
+      const t = el('text', {
+        x: mx,
+        y: my - 6,
+        'text-anchor': 'middle',
+        'font-size': bold ? 13 : 10.5,
+        'font-weight': bold ? 800 : 700,
+        fill: col,
+        transform: `rotate(-90 ${mx} ${my})`,
+      }, parent);
+      t.textContent = text;
+    }
+
+    _renderMeasureOverlay() {
+      if (!this.gMeasure) return;
+      this.gMeasure.innerHTML = '';
+      if (!this.measureMode || this.measurePts.length === 0) return;
+
+      const p1 = this.measurePts[0];
+      const p2 = this.measurePts[1] || this.measureHover || p1;
+
+      el('line', {
+        x1: p1.x * U,
+        y1: p1.y * U,
+        x2: p2.x * U,
+        y2: p2.y * U,
+        stroke: '#f43f5e',
+        'stroke-width': 2.6,
+        'stroke-dasharray': '6 4',
+      }, this.gMeasure);
+
+      for (const p of [p1, p2]) {
+        el('circle', { cx: p.x * U, cy: p.y * U, r: 5, fill: '#f43f5e', stroke: '#fff', 'stroke-width': 1.5 }, this.gMeasure);
+      }
+
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const mx = ((p1.x + p2.x) / 2) * U;
+      const my = ((p1.y + p2.y) / 2) * U;
+      const label = fmtM(dist);
+      el('rect', { x: mx - 34, y: my - 13, width: 68, height: 22, rx: 5, fill: '#be123c' }, this.gMeasure);
+      const t = el('text', { x: mx, y: my + 2, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: '#fff' }, this.gMeasure);
+      t.textContent = label;
+    }
+
+    exportSvgString() {
+      const clone = this.svg.cloneNode(true);
+      clone.setAttribute('xmlns', SVG_NS);
+      return new XMLSerializer().serializeToString(clone);
+    }
+  }
+
+  root.Renderer2D = Renderer2D;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

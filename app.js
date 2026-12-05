@@ -1,0 +1,1123 @@
+/**
+ * Controlador principal: Planta 2D, Terreno 50x10m, Obra 3D (Three.js PBR + 10 Fases), Engenharia & Gestão Financeira
+ */
+import { Renderer3D } from './renderer3d.js?v=14';
+
+(function () {
+  'use strict';
+
+  const STORAGE_KEY = 'casa_container_v13';
+
+  const state = {
+    config: Object.assign({}, CasaData.DEFAULT_CONFIG),
+    soilType: 'medio',
+    floorSystem: 'painel_wall',
+    finishLevel: 'medio',
+    budgetOptions: {
+      includeWalls: true,
+      includeGarage: true,
+      includeLabor: true,
+      includeFurniture: true,
+      includeAutomation: true,
+    },
+    customPrices: {},
+    constructionStage: 10,
+    layout: null,
+    footings: null,
+    budget: null,
+    furniture: [],
+    customFurniture: false,
+    lotHydraulics: true,
+    lotElectrical: true,
+    layers: {
+      mobiliario: true,
+      cotas: true,
+      paisagismo: true,
+      sapatas: false,
+      circulacao: false,
+      hidraulica: true,
+      eletrica: true,
+    },
+    nightMode: false,
+    roomLights: {},
+    selectedRoomId: 'sala',
+    selectedLotZone: null,
+    selectedFurnId: null,
+    editFurnMode: false,
+    measureMode: false,
+    activeView: '2d',
+    cutaway: false,
+    plumbingOnly: false,
+    electricalOnly: false,
+    firstPerson: false,
+    showOutlets3D: true,
+    solarHour: 10.5,
+    northDeg: 0,
+    stageStatus: {},
+    actualSpent: {},
+    monthlyBudget: 15000,
+  };
+
+  let playTimer = null;
+  const undoStack = [];
+  const redoStack = [];
+  const MAX_HISTORY = 30;
+
+  function takeSnapshot() {
+    return JSON.stringify({
+      config: state.config,
+      soilType: state.soilType,
+      floorSystem: state.floorSystem,
+      finishLevel: state.finishLevel,
+      budgetOptions: state.budgetOptions,
+      customPrices: state.customPrices,
+      customFurniture: state.customFurniture,
+      furniture: state.customFurniture ? state.furniture : null,
+      stageStatus: state.stageStatus,
+      actualSpent: state.actualSpent,
+      monthlyBudget: state.monthlyBudget,
+    });
+  }
+
+  function applySnapshot(jsonStr) {
+    const p = JSON.parse(jsonStr);
+    if (p.config) state.config = CasaData.clampConfig(p.config);
+    if (p.soilType) state.soilType = p.soilType;
+    if (p.floorSystem) state.floorSystem = p.floorSystem;
+    if (p.finishLevel) state.finishLevel = p.finishLevel;
+    if (p.budgetOptions) Object.assign(state.budgetOptions, p.budgetOptions);
+    if (p.customPrices) state.customPrices = p.customPrices;
+    state.customFurniture = Boolean(p.customFurniture);
+    if (Array.isArray(p.furniture) && state.customFurniture) state.furniture = p.furniture;
+    state.stageStatus = p.stageStatus || {};
+    state.actualSpent = p.actualSpent || {};
+    state.monthlyBudget = Math.max(1000, Number(p.monthlyBudget) || 15000);
+    recompute(true);
+    updateHistoryButtons();
+  }
+
+  function pushHistory() {
+    undoStack.push(takeSnapshot());
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+    updateHistoryButtons();
+  }
+
+  function undo() {
+    if (!undoStack.length) return;
+    redoStack.push(takeSnapshot());
+    applySnapshot(undoStack.pop());
+  }
+
+  function redo() {
+    if (!redoStack.length) return;
+    undoStack.push(takeSnapshot());
+    applySnapshot(redoStack.pop());
+  }
+
+  function updateHistoryButtons() {
+    if (els && els.btnUndo) els.btnUndo.disabled = undoStack.length === 0;
+  }
+
+  function fmtM(v) {
+    return v.toFixed(2).replace('.', ',') + ' m';
+  }
+
+  function fmtArea(v) {
+    return v.toFixed(2).replace('.', ',') + ' m²';
+  }
+
+  function fmtBRL(v) {
+    return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+  }
+
+  function loadPersisted() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed.config) state.config = CasaData.clampConfig(parsed.config);
+      if (parsed.soilType && CasaData.SOIL_TYPES[parsed.soilType]) state.soilType = parsed.soilType;
+      if (parsed.floorSystem && CasaData.FLOOR_SYSTEMS[parsed.floorSystem]) state.floorSystem = parsed.floorSystem;
+      if (parsed.finishLevel && CasaBudget.FINISH_MULTIPLIERS[parsed.finishLevel]) state.finishLevel = parsed.finishLevel;
+      if (parsed.budgetOptions) Object.assign(state.budgetOptions, parsed.budgetOptions);
+      if (parsed.customPrices) state.customPrices = parsed.customPrices;
+      if (parsed.constructionStage) state.constructionStage = Math.max(1, Math.min(10, parsed.constructionStage));
+      if (parsed.layers) Object.assign(state.layers, parsed.layers);
+      if (typeof parsed.nightMode === 'boolean') state.nightMode = parsed.nightMode;
+      if (parsed.roomLights) state.roomLights = parsed.roomLights;
+      if (parsed.stageStatus) state.stageStatus = parsed.stageStatus;
+      if (parsed.actualSpent) state.actualSpent = parsed.actualSpent;
+      if (parsed.monthlyBudget) state.monthlyBudget = Math.max(1000, Number(parsed.monthlyBudget) || 15000);
+      if (typeof parsed.solarHour === 'number') state.solarHour = parsed.solarHour;
+      if (typeof parsed.northDeg === 'number') state.northDeg = parsed.northDeg;
+      if (Array.isArray(parsed.furniture) && parsed.customFurniture) {
+        state.furniture = parsed.furniture;
+        state.customFurniture = true;
+      }
+    } catch (_) {
+      // Ignora storage inválido
+    }
+  }
+
+  function savePersisted() {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          config: state.config,
+          soilType: state.soilType,
+          floorSystem: state.floorSystem,
+          finishLevel: state.finishLevel,
+          budgetOptions: state.budgetOptions,
+          customPrices: state.customPrices,
+          constructionStage: state.constructionStage,
+          layers: state.layers,
+          nightMode: state.nightMode,
+          roomLights: state.roomLights,
+          stageStatus: state.stageStatus,
+          actualSpent: state.actualSpent,
+          monthlyBudget: state.monthlyBudget,
+          solarHour: state.solarHour,
+          northDeg: state.northDeg,
+          customFurniture: state.customFurniture,
+          furniture: state.customFurniture ? state.furniture : null,
+        })
+      );
+    } catch (_) {}
+  }
+
+  const els = {
+    canvas2dHost: document.getElementById('canvas2dHost'),
+    lot2dHost: document.getElementById('lot2dHost'),
+    canvas3d: document.getElementById('canvas3d'),
+    engineeringHost: document.getElementById('engineeringHost'),
+    budgetHost: document.getElementById('budgetHost'),
+    kpiInternal: document.getElementById('kpiInternal'),
+    kpiDeck: document.getElementById('kpiDeck'),
+    kpiBudget: document.getElementById('kpiBudget'),
+    kpiBudgetBox: document.getElementById('kpiBudgetBox'),
+    warningsBox: document.getElementById('warningsBox'),
+    roomInspector: document.getElementById('roomInspector'),
+    furniturePanel: document.getElementById('furniturePanel'),
+    selectedFurnBox: document.getElementById('selectedFurnBox'),
+    furnitureCatalog: document.getElementById('furnitureCatalog'),
+    modeBanner: document.getElementById('modeBanner'),
+    sidebar: document.getElementById('sidebar'),
+    stagePills: document.getElementById('stagePills'),
+    stageDetails: document.getElementById('stageDetails'),
+    btnUndo: document.getElementById('btnUndo'),
+    btnNight: document.getElementById('btnNight'),
+    btnEditFurn: document.getElementById('btnEditFurn'),
+    btnMeasure: document.getElementById('btnMeasure'),
+    btnSaveJson: document.getElementById('btnSaveJson'),
+    btnLoadJson: document.getElementById('btnLoadJson'),
+    inpLoadJson: document.getElementById('inpLoadJson'),
+    btnExportSvg: document.getElementById('btnExportSvg'),
+    btnDossierPdf: document.getElementById('btnDossierPdf'),
+    btnToggleSidebar: document.getElementById('btnToggleSidebar'),
+    btnZoomIn: document.getElementById('btnZoomIn'),
+    btnZoomOut: document.getElementById('btnZoomOut'),
+    btnZoomReset: document.getElementById('btnZoomReset'),
+    btnLotZoomIn: document.getElementById('btnLotZoomIn'),
+    btnLotZoomOut: document.getElementById('btnLotZoomOut'),
+    btnLotZoomReset: document.getElementById('btnLotZoomReset'),
+    btnLotHydra: document.getElementById('btnLotHydra'),
+    btnLotElec: document.getElementById('btnLotElec'),
+    btnResetConfig: document.getElementById('btnResetConfig'),
+    btnResetFurn: document.getElementById('btnResetFurn'),
+    btnToggleRoof: document.getElementById('btnToggleRoof'),
+    btnFirstPerson: document.getElementById('btnFirstPerson'),
+    btnExitFp: document.getElementById('btnExitFp'),
+    btnPlumbingOnly: document.getElementById('btnPlumbingOnly'),
+    btnElectricalOnly: document.getElementById('btnElectricalOnly'),
+    btnShowOutlets: document.getElementById('btnShowOutlets'),
+    btnSnap3d: document.getElementById('btnSnap3d'),
+    plumbingLegend3d: document.getElementById('plumbingLegend3d'),
+    electricalLegend3d: document.getElementById('electricalLegend3d'),
+    fpHint3d: document.getElementById('fpHint3d'),
+    tooltip3d: document.getElementById('tooltip3d'),
+    slSolarHour: document.getElementById('slSolarHour'),
+    slNorthDeg: document.getElementById('slNorthDeg'),
+    valSolarReadout: document.getElementById('valSolarReadout'),
+    dossierModal: document.getElementById('dossierModal'),
+    dossierContent: document.getElementById('dossierContent'),
+    btnPrintDossier: document.getElementById('btnPrintDossier'),
+    btnCloseDossier: document.getElementById('btnCloseDossier'),
+    btnStagePrev: document.getElementById('btnStagePrev'),
+    btnStageNext: document.getElementById('btnStageNext'),
+    btnStagePlay: document.getElementById('btnStagePlay'),
+    slLeftQuarto: document.getElementById('slLeftQuarto'),
+    slLeftBanho: document.getElementById('slLeftBanho'),
+    slLeftCloset: document.getElementById('slLeftCloset'),
+    slRightCozinha: document.getElementById('slRightCozinha'),
+    slRightDespensa: document.getElementById('slRightDespensa'),
+    slRightBanho: document.getElementById('slRightBanho'),
+    valLeftQuarto: document.getElementById('valLeftQuarto'),
+    valLeftBanho: document.getElementById('valLeftBanho'),
+    valLeftCloset: document.getElementById('valLeftCloset'),
+    valLeftEscritorio: document.getElementById('valLeftEscritorio'),
+    valRightCozinha: document.getElementById('valRightCozinha'),
+    valRightDespensa: document.getElementById('valRightDespensa'),
+    valRightBanho: document.getElementById('valRightBanho'),
+    valRightVisitas: document.getElementById('valRightVisitas'),
+  };
+
+  const r2d = new Renderer2D(els.canvas2dHost, {
+    onSelectRoom(roomId) {
+      state.selectedRoomId = roomId;
+      state.selectedLotZone = null;
+      renderInspector();
+    },
+    onSelectFurniture(furnId) {
+      state.selectedFurnId = furnId;
+      renderSelectedFurnBox();
+    },
+    onFurnitureChanged() {
+      pushHistory();
+      state.customFurniture = true;
+      savePersisted();
+      if (state.activeView === '3d') r3d.setState(state);
+    },
+  });
+
+  const lot2d = new Lot2DRenderer(els.lot2dHost, {
+    onSelectLotZone(zone) {
+      state.selectedLotZone = zone;
+      renderInspector();
+    },
+  });
+
+  const r3d = new Renderer3D(els.canvas3d, {
+    onHoverInfo(hit) {
+      if (!hit || !els.tooltip3d) {
+        if (els.tooltip3d) els.tooltip3d.classList.add('hidden');
+        return;
+      }
+      els.tooltip3d.innerHTML = `<small>${hit.meta.kind}</small><strong>${hit.meta.title}</strong><span>${hit.meta.detail}</span>`;
+      const x = Math.min(window.innerWidth - 255, hit.clientX + 14);
+      const y = Math.min(window.innerHeight - 90, hit.clientY + 14);
+      els.tooltip3d.style.left = `${x}px`;
+      els.tooltip3d.style.top = `${y}px`;
+      els.tooltip3d.classList.remove('hidden');
+    },
+    onExitFirstPerson() {
+      state.firstPerson = false;
+      els.btnFirstPerson.classList.remove('active');
+      els.fpHint3d.classList.add('hidden');
+    },
+  });
+
+  function recompute(preserveCustomFurniture) {
+    state.config = CasaData.clampConfig(state.config);
+    state.layout = CasaData.computeLayout(state.config);
+    state.footings = CasaData.computeFootings(state.layout, state.soilType);
+    state.budget = CasaBudget.computeBudget(state.layout, state.footings, {
+      floorSystem: state.floorSystem,
+      finishLevel: state.finishLevel,
+      includeWalls: state.budgetOptions.includeWalls,
+      includeGarage: state.budgetOptions.includeGarage,
+      includeLabor: state.budgetOptions.includeLabor,
+      includeFurniture: state.budgetOptions.includeFurniture,
+      includeAutomation: state.budgetOptions.includeAutomation,
+      customPrices: state.customPrices,
+    });
+
+    if (!preserveCustomFurniture || !state.customFurniture) {
+      state.furniture = state.layout.defaultFurniture.map((f) => Object.assign({}, f));
+    }
+    syncSliders();
+    renderAll();
+    savePersisted();
+  }
+
+  function syncSliders() {
+    const c = state.config;
+    els.slLeftQuarto.value = c.leftQuartoLen;
+    els.slLeftBanho.value = c.leftBanheiroLen;
+    els.slLeftCloset.value = c.leftClosetLen;
+    els.slRightCozinha.value = c.rightCozinhaLen;
+    els.slRightDespensa.value = c.rightDespensaLen;
+    els.slRightBanho.value = c.rightBanheiroLen;
+
+    els.valLeftQuarto.textContent = fmtM(c.leftQuartoLen);
+    els.valLeftBanho.textContent = fmtM(c.leftBanheiroLen);
+    els.valLeftCloset.textContent = fmtM(c.leftClosetLen);
+    const escRoom = state.layout.rooms.find((r) => r.id === 'escritorio_duplo');
+    els.valLeftEscritorio.textContent = fmtM(escRoom ? escRoom.length : 0);
+
+    els.valRightCozinha.textContent = fmtM(c.rightCozinhaLen);
+    els.valRightDespensa.textContent = fmtM(c.rightDespensaLen);
+    els.valRightBanho.textContent = fmtM(c.rightBanheiroLen);
+    const visRoom = state.layout.rooms.find((r) => r.id === 'quarto_visitas');
+    els.valRightVisitas.textContent = fmtM(visRoom ? visRoom.length : 0);
+  }
+
+  function renderKPIsAndWarnings() {
+    const s = state.layout.summary;
+    els.kpiInternal.textContent = fmtArea(s.coveredInternalArea);
+    els.kpiDeck.textContent = fmtArea(s.deckArea);
+    els.kpiBudget.textContent = fmtBRL(state.budget.grandTotal);
+
+    if (state.layout.warnings.length > 0) {
+      els.warningsBox.classList.remove('hidden');
+      els.warningsBox.innerHTML = state.layout.warnings.map((w) => `<div>⚠ ${w}</div>`).join('');
+    } else {
+      els.warningsBox.classList.add('hidden');
+      els.warningsBox.innerHTML = '';
+    }
+  }
+
+  function renderInspector() {
+    if (state.selectedLotZone) {
+      const zoneInfo = {
+        garagem: {
+          title: 'Garagem Separada (Frente)',
+          dim: '5,80 m × 6,00 m (34,80 m²)',
+          desc: 'Estrutura independente na frente do terreno para 2 veículos, alinhada ao portão de correr e separada 11,81 m da casa.',
+          list: ['6 sapatas isoladas + piso armado', 'Cobertura em telha termoacústica', 'Acesso direto em paver até o portão'],
+        },
+        portao: {
+          title: 'Portão de Correr Único',
+          dim: '4,40 m vão livre × 2,15 m alt.',
+          desc: 'Portão único de correr na fachada frontal, deslizando para a direita atrás do muro de alvenaria de 5,02 m.',
+          list: ['Abertura frontal única para veículos e acesso', 'Trilho nivelado + automatizador opcional'],
+        },
+        muros: {
+          title: 'Muros de Alvenaria Perimetrais',
+          dim: '115,6 m lineares × 2,20 m alt.',
+          desc: 'Fechamento completo das laterais (50 m), fundos (10 m) e trechos frontais em alvenaria estruturada.',
+          list: ['Pilares de concreto a cada 3,50 m', 'Viga cinta superior e reboco'],
+        },
+        quintal: {
+          title: 'Quintal Fundos & Espera Lavanderia',
+          dim: '10,00 m × 12,00 m (120 m²)',
+          desc: 'Área permeável nos fundos com arborização e espera pronta (água fria Ø25 mm + esgoto Ø100 mm) para futura lavanderia no fundão.',
+          list: ['Recuo de 12 m até os containers', 'Espera Lavanderia a y = 2,00 m'],
+        },
+        fossa_frente: {
+          title: 'Fossa Séptica + Filtro + Sumidouro (Frente)',
+          dim: '2,00 m × 3,40 m (Frente Dir.)',
+          desc: 'Sistema de tratamento deslocado para a frente do terreno (junto ao jardim frontal direito), recebendo por gravidade CI-1, CI-2/CG e CI-3 com fácil acesso de manutenção pela rua.',
+          list: ['Fossa 1.500 L + Filtro Anaeróbio + Sumidouro', 'Coleta fácil por caminhão limpa-fossa sem entrar nos fundos'],
+        },
+        passarela: {
+          title: 'Passarela Lateral Direita & Cascata d’Água',
+          dim: '1,30 m total (1,12 m livre)',
+          desc: 'Casa deslocada à esquerda (0,32 m) ampliando o corredor lateral direito em elegante passarela paisagística com pisadas de pedra, vegetação tropical e cascata de água na parede lateral.',
+          list: ['Passarela arborizada de 1,12 m livres', 'Cascata / espelho d’água em pedra ardósia c/ iluminação'],
+        },
+        lavanderia_futura: {
+          title: 'Espera Lavanderia Futura (Fundão)',
+          dim: 'y = 2,00 m · Fundo Direito',
+          desc: 'Tubulação já dimensionada e deixada em espera no fundo do lote: ramal de água fria Ø25 mm vindo direto da Torre 2.000 L (R4) e retorno de esgoto Ø100 mm descendo pelo corredor direito.',
+          list: ['Ponto hidráulico Ø25 mm direto da Caixa d’Água', 'Ligação esgoto Ø100 mm até a Fossa na frente'],
+        },
+        casa: {
+          title: 'Casa Container + Recepção + Varanda',
+          dim: '8,38 m × 14,69 m (implantação)',
+          desc: 'Posicionada a 0,32 m da divisa esquerda para liberar ampla passarela direita (1,12 m livres). Calçada frontal externa com 1,20 m.',
+          list: [`${fmtArea(state.layout.summary.coveredInternalArea)} área interna + ${fmtArea(state.layout.summary.deckArea)} varanda`, '16 sapatas (12 containers + 4 varanda)'],
+        },
+        caixa_agua: {
+          title: "Torre Caixa d'Água 2.000 L (Fundos)",
+          dim: '1,55 m × 1,55 m · H = 4,50 m',
+          desc: 'Posição elevada nos fundos (1,75 m atrás da pérgola), alimentada pelo hidrômetro da rua (Ø25mm) e distribuindo por gravidade via Barrilete Ø32mm para a casa e espera da lavanderia no fundão.',
+          list: ['Registro Geral (RG) no barrilete', 'Ramal Esq. Ø25mm (R1: Banho Suíte)', 'Ramal Dir. Ø25mm (R2/R3 + R4 Lavanderia Fundão)'],
+        },
+      }[state.selectedLotZone];
+
+      if (zoneInfo) {
+        els.roomInspector.innerHTML = `
+          <h3>${zoneInfo.title}</h3>
+          <p class="muted">${zoneInfo.desc}</p>
+          <div class="inspector-metrics">
+            <div class="metric-chip" style="grid-column:span 2"><span>Dimensões</span><strong>${zoneInfo.dim}</strong></div>
+          </div>
+          <ul class="feature-list">${zoneInfo.list.map((x) => `<li>${x}</li>`).join('')}</ul>
+        `;
+        return;
+      }
+    }
+
+    const room = state.layout.rooms.find((r) => r.id === state.selectedRoomId);
+    if (!room) {
+      els.roomInspector.innerHTML = '<p class="muted">Clique em qualquer cômodo na planta para inspecionar.</p>';
+      return;
+    }
+
+    const subHtml = room.subZones
+      ? `<div class="subzone-list">${room.subZones
+          .map((sz) => `<div class="subzone-item"><span>${sz.label}</span><strong>${fmtArea(sz.area)}</strong></div>`)
+          .join('')}</div>`
+      : '';
+
+    const lightBtn = state.nightMode
+      ? `<div style="margin-top:8px"><button id="btnToggleRoomLight" class="mini-btn" style="width:100%">
+           Iluminação: ${state.roomLights[room.id] !== false ? 'Acesa' : 'Apagada'} (alternar)
+         </button></div>`
+      : '';
+
+    els.roomInspector.innerHTML = `
+      <h3>${room.name}</h3>
+      <p class="muted">${room.description}</p>
+      <div class="inspector-metrics">
+        <div class="metric-chip"><span>Dimensões</span><strong>${fmtM(room.width)} × ${fmtM(room.length)}</strong></div>
+        <div class="metric-chip"><span>Área Bruta / Útil</span><strong>${fmtArea(room.grossArea)} / ${fmtArea(room.netArea)}</strong></div>
+      </div>
+      <ul class="feature-list">${room.features.map((f) => `<li>${f}</li>`).join('')}</ul>
+      ${subHtml}
+      ${lightBtn}
+    `;
+
+    const btnL = document.getElementById('btnToggleRoomLight');
+    if (btnL) {
+      btnL.addEventListener('click', () => {
+        state.roomLights[room.id] = state.roomLights[room.id] === false;
+        savePersisted();
+        renderInspector();
+        r2d.setState(state);
+      });
+    }
+  }
+
+  function renderStageStepper() {
+    const st = CasaData.CONSTRUCTION_STAGES.find((s) => s.step === state.constructionStage) || CasaData.CONSTRUCTION_STAGES[9];
+    els.stagePills.innerHTML = CasaData.CONSTRUCTION_STAGES.map(
+      (s) => `<button class="stage-pill ${s.step === state.constructionStage ? 'active' : s.step < state.constructionStage ? 'done' : ''}" data-stage="${s.step}">${s.short}</button>`
+    ).join('');
+
+    els.stagePills.querySelectorAll('[data-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        stopPlay();
+        setStage(parseInt(btn.getAttribute('data-stage'), 10));
+      });
+    });
+
+    const stageCost = state.budget.byStage[st.step] ? state.budget.byStage[st.step].total : 0;
+    let cumCost = 0;
+    for (let i = 1; i <= st.step; i++) cumCost += state.budget.byStage[i].total;
+
+    els.stageDetails.innerHTML = `
+      <div class="stepper-desc">
+        <strong>Etapa ${st.step}/10: ${st.title}</strong> · <span class="tag">${st.duration}</span>
+        <p>${st.summary}</p>
+      </div>
+      <div class="stepper-cost">
+        <strong>Etapa: ${fmtBRL(stageCost)}</strong>
+        <span>Acumulado: ${fmtBRL(cumCost)}</span>
+      </div>
+    `;
+  }
+
+  function setStage(n) {
+    state.constructionStage = Math.max(1, Math.min(10, n));
+    savePersisted();
+    renderStageStepper();
+    if (state.activeView === '3d') r3d.setState(state);
+  }
+
+  function stopPlay() {
+    if (playTimer) {
+      clearInterval(playTimer);
+      playTimer = null;
+      els.btnStagePlay.textContent = '▶ Simular Obra';
+    }
+  }
+
+  function togglePlay() {
+    if (playTimer) {
+      stopPlay();
+      return;
+    }
+    if (state.constructionStage >= 10) setStage(1);
+    els.btnStagePlay.textContent = '⏸ Pausar';
+    playTimer = setInterval(() => {
+      if (state.constructionStage >= 10) {
+        stopPlay();
+        return;
+      }
+      setStage(state.constructionStage + 1);
+    }, 1500);
+  }
+
+  function renderSelectedFurnBox() {
+    const item = state.furniture.find((f) => f.id === state.selectedFurnId);
+    if (!item) {
+      els.selectedFurnBox.innerHTML = '<p class="muted">Arraste um móvel na planta ou clique para girar (R) e excluir (Del).</p>';
+      return;
+    }
+    els.selectedFurnBox.innerHTML = `
+      <div><strong>${item.label}</strong> (${fmtM(item.w)} × ${fmtM(item.h)})</div>
+      <div class="muted" style="font-size:11px">Rotação: ${item.rot || 0}°</div>
+      <div class="furn-actions">
+        <button id="btnRotFurn">Girar 90° (R)</button>
+        <button id="btnDelFurn" class="danger">Excluir (Del)</button>
+      </div>
+    `;
+    document.getElementById('btnRotFurn').addEventListener('click', rotateSelectedFurniture);
+    document.getElementById('btnDelFurn').addEventListener('click', deleteSelectedFurniture);
+  }
+
+  function rotateSelectedFurniture() {
+    if (!state.selectedFurnId) return;
+    const item = state.furniture.find((f) => f.id === state.selectedFurnId);
+    if (!item) return;
+    pushHistory();
+    item.rot = ((item.rot || 0) + 90) % 360;
+    state.customFurniture = true;
+    savePersisted();
+    renderSelectedFurnBox();
+    r2d.setState(state);
+    if (state.activeView === '3d') r3d.setState(state);
+  }
+
+  function deleteSelectedFurniture() {
+    if (!state.selectedFurnId) return;
+    pushHistory();
+    state.furniture = state.furniture.filter((f) => f.id !== state.selectedFurnId);
+    state.selectedFurnId = null;
+    state.customFurniture = true;
+    savePersisted();
+    renderSelectedFurnBox();
+    r2d.setState(state);
+    if (state.activeView === '3d') r3d.setState(state);
+  }
+
+  function buildCatalog() {
+    els.furnitureCatalog.innerHTML = CasaData.FURNITURE_CATALOG.map(
+      (c) => `<button class="catalog-btn" data-add-kind="${c.kind}">+ ${c.label}</button>`
+    ).join('');
+
+    els.furnitureCatalog.querySelectorAll('[data-add-kind]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.getAttribute('data-add-kind');
+        const spec = CasaData.FURNITURE_CATALOG.find((c) => c.kind === kind);
+        if (!spec) return;
+        const targetRoom = state.layout.rooms.find((r) => r.id === state.selectedRoomId) || state.layout.rooms.find((r) => r.id === 'sala');
+        const cx = (targetRoom.x0 + targetRoom.x1) / 2;
+        const cy = (targetRoom.y0 + targetRoom.y1) / 2;
+        const newItem = {
+          id: 'f_custom_' + Date.now().toString(36),
+          kind: spec.kind,
+          label: spec.label,
+          x: CasaData.round2(cx - spec.w / 2),
+          y: CasaData.round2(cy - spec.h / 2),
+          w: spec.w,
+          h: spec.h,
+          rot: 0,
+          roomId: targetRoom.id,
+          fixed: false,
+        };
+        pushHistory();
+        state.furniture.push(newItem);
+        state.selectedFurnId = newItem.id;
+        state.customFurniture = true;
+        savePersisted();
+        renderSelectedFurnBox();
+        r2d.setState(state);
+        if (state.activeView === '3d') r3d.setState(state);
+      });
+    });
+  }
+
+  function renderModeBanner() {
+    if (state.measureMode) {
+      els.modeBanner.textContent = 'Modo Trena: clique em 2 pontos da planta para medir · Esc para sair';
+      els.modeBanner.classList.remove('hidden');
+    } else if (state.editFurnMode) {
+      els.modeBanner.textContent = 'Edição de Móveis: arraste para posicionar · R para girar · Del para excluir';
+      els.modeBanner.classList.remove('hidden');
+    } else {
+      els.modeBanner.classList.add('hidden');
+    }
+  }
+
+  function renderEngineeringTab() {
+    SectionRenderer.renderEngineeringView(els.engineeringHost, state.layout, state.footings, state, {
+      onChangeSoil(soilKey) {
+        state.soilType = soilKey;
+        recompute(true);
+      },
+      onChangeFloor(floorKey) {
+        state.floorSystem = floorKey;
+        recompute(true);
+      },
+      onExportTakeoffCsv() {
+        const elec = CasaData.computeElectricalTakeoff(state.layout);
+        const plumb = CasaData.computePlumbingTakeoff(state.layout);
+        const csv = CasaData.takeoffToCsv(elec, plumb);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'lista-eletrica-hidraulica-abnt.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      },
+    });
+  }
+
+  function renderBudgetTab() {
+    SectionRenderer.renderBudgetView(els.budgetHost, state.budget, state, {
+      onChangeFinish(level) {
+        pushHistory();
+        state.finishLevel = level;
+        recompute(true);
+      },
+      onToggleOpt(key, val) {
+        pushHistory();
+        state.budgetOptions[key] = val;
+        recompute(true);
+      },
+      onEditPrice(priceKey, val) {
+        pushHistory();
+        state.customPrices[priceKey] = val;
+        recompute(true);
+      },
+      onEditActualSpent(itemId, val) {
+        pushHistory();
+        if (val > 0) state.actualSpent[itemId] = val;
+        else delete state.actualSpent[itemId];
+        savePersisted();
+        renderBudgetTab();
+      },
+      onChangeStageStatus(step, status) {
+        pushHistory();
+        state.stageStatus[step] = status;
+        savePersisted();
+        renderBudgetTab();
+      },
+      onChangeMonthlyBudget(val) {
+        pushHistory();
+        state.monthlyBudget = val;
+        savePersisted();
+        renderBudgetTab();
+      },
+      onResetPrices() {
+        pushHistory();
+        state.customPrices = {};
+        recompute(true);
+      },
+      onExportCsv() {
+        const csv = CasaBudget.budgetToCsv(state.budget);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'orcamento-casa-container.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      },
+    });
+  }
+
+  function updateSolarUi() {
+    const h = Math.floor(state.solarHour);
+    const m = Math.round((state.solarHour - h) * 60);
+    els.slSolarHour.value = state.solarHour;
+    els.slNorthDeg.value = state.northDeg;
+    els.valSolarReadout.textContent = `${String(h).padStart(2, '0')}h${String(m).padStart(2, '0')} · N ${state.northDeg}°`;
+  }
+
+  function exitFirstPersonIfNeeded() {
+    if (state.firstPerson) {
+      state.firstPerson = false;
+      r3d.setFirstPerson(false);
+      els.btnFirstPerson.classList.remove('active');
+      els.fpHint3d.classList.add('hidden');
+    }
+  }
+
+  function openDossierModal() {
+    // Garante que Planta 2D e Terreno 50x10m renderizaram antes de clonar seus SVGs
+    r2d.setState(state);
+    lot2d.setState(state);
+    const svgHouse = els.canvas2dHost.querySelector('svg') ? els.canvas2dHost.querySelector('svg').outerHTML : '';
+    const svgLot = els.lot2dHost.querySelector('svg') ? els.lot2dHost.querySelector('svg').outerHTML : '';
+    els.dossierContent.innerHTML = SectionRenderer.buildDossierHtml(state.layout, state.footings, state.budget, state, svgHouse, svgLot);
+    els.dossierModal.classList.remove('hidden');
+  }
+
+  function switchView(view) {
+    state.activeView = view;
+    document.querySelectorAll('.tab-btn').forEach((b) => {
+      const active = b.getAttribute('data-view') === view;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    document.getElementById('view2d').classList.toggle('active', view === '2d');
+    document.getElementById('viewLot').classList.toggle('active', view === 'lot');
+    document.getElementById('view3d').classList.toggle('active', view === '3d');
+    document.getElementById('viewSection').classList.toggle('active', view === 'section');
+    document.getElementById('viewBudget').classList.toggle('active', view === 'budget');
+
+    if (view !== '3d') {
+      stopPlay();
+      exitFirstPersonIfNeeded();
+      if (els.tooltip3d) els.tooltip3d.classList.add('hidden');
+    }
+    if (view === 'lot') lot2d.setState(state);
+    if (view === '3d') r3d.setState(state);
+    if (view === 'section') renderEngineeringTab();
+    if (view === 'budget') renderBudgetTab();
+  }
+
+  function renderAll() {
+    document.body.classList.toggle('night-mode', state.nightMode);
+    els.btnNight.classList.toggle('night-active', state.nightMode);
+    els.btnEditFurn.classList.toggle('active', state.editFurnMode);
+    els.btnMeasure.classList.toggle('active', state.measureMode);
+    els.furniturePanel.classList.toggle('hidden', !state.editFurnMode);
+
+    document.querySelectorAll('[data-layer]').forEach((cb) => {
+      cb.checked = Boolean(state.layers[cb.getAttribute('data-layer')]);
+    });
+
+    renderKPIsAndWarnings();
+    renderInspector();
+    renderSelectedFurnBox();
+    renderModeBanner();
+    renderStageStepper();
+
+    r2d.setState(state);
+    if (state.activeView === 'lot') lot2d.setState(state);
+    if (state.activeView === '3d') r3d.setState(state);
+    if (state.activeView === 'section') renderEngineeringTab();
+    if (state.activeView === 'budget') renderBudgetTab();
+  }
+
+  function bindEvents() {
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.getAttribute('data-view')));
+    });
+
+    els.kpiBudgetBox.addEventListener('click', () => switchView('budget'));
+
+    document.querySelectorAll('.preset-btn[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.preset-btn[data-preset]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        exitFirstPersonIfNeeded();
+        const preset = btn.getAttribute('data-preset');
+        if (state.plumbingOnly || state.electricalOnly) {
+          state.plumbingOnly = false;
+          state.electricalOnly = false;
+          els.btnPlumbingOnly.classList.remove('active');
+          els.btnElectricalOnly.classList.remove('active');
+          els.plumbingLegend3d.classList.add('hidden');
+          els.electricalLegend3d.classList.add('hidden');
+        }
+        if (preset === 'steelframe') {
+          stopPlay();
+          if (state.cutaway) {
+            state.cutaway = false;
+            els.btnToggleRoof.classList.remove('active');
+            els.btnToggleRoof.textContent = 'Cortar Telhado';
+          }
+          setStage(4);
+        } else if (preset === 'sapatas') {
+          stopPlay();
+          setStage(2);
+        } else if (state.constructionStage < 10 && (preset === 'casa' || preset === 'recepcao' || preset === 'interior' || preset === 'cozinha' || preset === 'suite' || preset === 'corredor' || preset === 'garagem')) {
+          setStage(10);
+        } else {
+          r3d.setState(state);
+        }
+        r3d.setPreset(preset);
+      });
+    });
+
+    els.btnToggleRoof.addEventListener('click', () => {
+      state.cutaway = !state.cutaway;
+      els.btnToggleRoof.classList.toggle('active', state.cutaway);
+      els.btnToggleRoof.textContent = state.cutaway ? 'Mostrar Telhado' : 'Cortar Telhado';
+      r3d.setState(state);
+    });
+
+    els.btnFirstPerson.addEventListener('click', () => {
+      state.firstPerson = !state.firstPerson;
+      if (state.firstPerson && (state.plumbingOnly || state.electricalOnly)) {
+        state.plumbingOnly = false;
+        state.electricalOnly = false;
+        els.btnPlumbingOnly.classList.remove('active');
+        els.btnElectricalOnly.classList.remove('active');
+        els.plumbingLegend3d.classList.add('hidden');
+        els.electricalLegend3d.classList.add('hidden');
+      }
+      if (state.firstPerson && state.constructionStage < 10) setStage(10);
+      else r3d.setState(state);
+      els.btnFirstPerson.classList.toggle('active', state.firstPerson);
+      els.fpHint3d.classList.toggle('hidden', !state.firstPerson);
+      r3d.setFirstPerson(state.firstPerson);
+    });
+
+    els.btnExitFp.addEventListener('click', exitFirstPersonIfNeeded);
+
+    els.btnPlumbingOnly.addEventListener('click', () => {
+      exitFirstPersonIfNeeded();
+      state.plumbingOnly = !state.plumbingOnly;
+      if (state.plumbingOnly) state.electricalOnly = false;
+      els.btnPlumbingOnly.classList.toggle('active', state.plumbingOnly);
+      els.btnElectricalOnly.classList.remove('active');
+      els.plumbingLegend3d.classList.toggle('hidden', !state.plumbingOnly);
+      els.electricalLegend3d.classList.add('hidden');
+      if (state.plumbingOnly) {
+        stopPlay();
+        setStage(10);
+        r3d.setPreset('encanamento');
+      } else {
+        r3d.setState(state);
+      }
+    });
+
+    els.btnElectricalOnly.addEventListener('click', () => {
+      exitFirstPersonIfNeeded();
+      state.electricalOnly = !state.electricalOnly;
+      if (state.electricalOnly) state.plumbingOnly = false;
+      els.btnElectricalOnly.classList.toggle('active', state.electricalOnly);
+      els.btnPlumbingOnly.classList.remove('active');
+      els.electricalLegend3d.classList.toggle('hidden', !state.electricalOnly);
+      els.plumbingLegend3d.classList.add('hidden');
+      if (state.electricalOnly) {
+        stopPlay();
+        setStage(10);
+        r3d.setPreset('eletrica');
+      } else {
+        r3d.setState(state);
+      }
+    });
+
+    els.btnShowOutlets.addEventListener('click', () => {
+      state.showOutlets3D = !state.showOutlets3D;
+      els.btnShowOutlets.classList.toggle('active', state.showOutlets3D);
+      r3d.setState(state);
+    });
+
+    els.btnSnap3d.addEventListener('click', () => {
+      const url = r3d.capturePngDataUrl();
+      if (!url) return;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `casa-container-3d-etapa${state.constructionStage}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
+
+    els.slSolarHour.addEventListener('input', () => {
+      state.solarHour = parseFloat(els.slSolarHour.value);
+      updateSolarUi();
+      r3d.setSolar(state.solarHour, state.northDeg);
+      savePersisted();
+    });
+    els.slNorthDeg.addEventListener('input', () => {
+      state.northDeg = parseFloat(els.slNorthDeg.value);
+      updateSolarUi();
+      r3d.setSolar(state.solarHour, state.northDeg);
+      savePersisted();
+    });
+
+    els.btnStagePrev.addEventListener('click', () => { stopPlay(); setStage(state.constructionStage - 1); });
+    els.btnStageNext.addEventListener('click', () => { stopPlay(); setStage(state.constructionStage + 1); });
+    els.btnStagePlay.addEventListener('click', togglePlay);
+
+    const bindSlider = (inputEl, key) => {
+      inputEl.addEventListener('pointerdown', pushHistory);
+      inputEl.addEventListener('input', () => {
+        state.config[key] = parseFloat(inputEl.value);
+        recompute(true);
+      });
+    };
+    bindSlider(els.slLeftQuarto, 'leftQuartoLen');
+    bindSlider(els.slLeftBanho, 'leftBanheiroLen');
+    bindSlider(els.slLeftCloset, 'leftClosetLen');
+    bindSlider(els.slRightCozinha, 'rightCozinhaLen');
+    bindSlider(els.slRightDespensa, 'rightDespensaLen');
+    bindSlider(els.slRightBanho, 'rightBanheiroLen');
+
+    els.btnResetConfig.addEventListener('click', () => {
+      pushHistory();
+      state.config = Object.assign({}, CasaData.DEFAULT_CONFIG);
+      state.customFurniture = false;
+      recompute(false);
+    });
+
+    els.btnResetFurn.addEventListener('click', () => {
+      pushHistory();
+      state.customFurniture = false;
+      state.selectedFurnId = null;
+      recompute(false);
+    });
+
+    els.btnUndo.addEventListener('click', undo);
+
+    els.btnSaveJson.addEventListener('click', () => {
+      const data = {
+        version: 'casa-container-v13',
+        exportedAt: new Date().toISOString(),
+        config: state.config,
+        soilType: state.soilType,
+        floorSystem: state.floorSystem,
+        finishLevel: state.finishLevel,
+        budgetOptions: state.budgetOptions,
+        customPrices: state.customPrices,
+        customFurniture: state.customFurniture,
+        furniture: state.furniture,
+        stageStatus: state.stageStatus,
+        actualSpent: state.actualSpent,
+        monthlyBudget: state.monthlyBudget,
+        solarHour: state.solarHour,
+        northDeg: state.northDeg,
+      };
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'projeto-casa-container.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+
+    els.btnLoadJson.addEventListener('click', () => els.inpLoadJson.click());
+    els.inpLoadJson.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const loaded = JSON.parse(String(reader.result || '{}'));
+          pushHistory();
+          applySnapshot(JSON.stringify(loaded));
+          if (typeof loaded.solarHour === 'number') state.solarHour = loaded.solarHour;
+          if (typeof loaded.northDeg === 'number') state.northDeg = loaded.northDeg;
+          updateSolarUi();
+        } catch (err) {
+          alert('Arquivo JSON inválido: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+      els.inpLoadJson.value = '';
+    });
+
+    document.querySelectorAll('[data-layer]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        state.layers[cb.getAttribute('data-layer')] = cb.checked;
+        savePersisted();
+        r2d.setState(state);
+      });
+    });
+
+    els.btnNight.addEventListener('click', () => {
+      state.nightMode = !state.nightMode;
+      savePersisted();
+      renderAll();
+    });
+
+    els.btnEditFurn.addEventListener('click', () => {
+      state.editFurnMode = !state.editFurnMode;
+      if (state.editFurnMode) {
+        state.measureMode = false;
+        state.layers.mobiliario = true;
+      } else {
+        state.selectedFurnId = null;
+      }
+      renderAll();
+    });
+
+    els.btnMeasure.addEventListener('click', () => {
+      state.measureMode = !state.measureMode;
+      if (state.measureMode) state.editFurnMode = false;
+      renderAll();
+    });
+
+    els.btnZoomIn.addEventListener('click', () => r2d.zoomBy(0.82));
+    els.btnZoomOut.addEventListener('click', () => r2d.zoomBy(1.22));
+    els.btnZoomReset.addEventListener('click', () => r2d.resetView());
+
+    els.btnLotZoomIn.addEventListener('click', () => lot2d.zoomBy(0.82));
+    els.btnLotZoomOut.addEventListener('click', () => lot2d.zoomBy(1.22));
+    els.btnLotZoomReset.addEventListener('click', () => lot2d.resetView());
+    els.btnLotHydra.addEventListener('click', () => {
+      state.lotHydraulics = !state.lotHydraulics;
+      els.btnLotHydra.classList.toggle('active', state.lotHydraulics);
+      lot2d.setState(state);
+    });
+    els.btnLotElec.addEventListener('click', () => {
+      state.lotElectrical = !state.lotElectrical;
+      els.btnLotElec.classList.toggle('active', state.lotElectrical);
+      lot2d.setState(state);
+    });
+
+    els.btnExportSvg.addEventListener('click', () => {
+      const svgStr = r2d.exportSvgString();
+      const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'planta-casa-container.svg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+
+    els.btnDossierPdf.addEventListener('click', openDossierModal);
+    els.btnCloseDossier.addEventListener('click', () => els.dossierModal.classList.add('hidden'));
+    els.btnPrintDossier.addEventListener('click', () => {
+      document.body.classList.add('printing-dossier');
+      window.print();
+      setTimeout(() => document.body.classList.remove('printing-dossier'), 500);
+    });
+    els.btnToggleSidebar.addEventListener('click', () => els.sidebar.classList.toggle('collapsed'));
+
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const tag = document.activeElement ? document.activeElement.tagName : '';
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+          e.preventDefault();
+          undo();
+          return;
+        }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (!els.dossierModal.classList.contains('hidden')) {
+          els.dossierModal.classList.add('hidden');
+          return;
+        }
+        if (state.measureMode || state.editFurnMode) {
+          state.measureMode = false;
+          state.editFurnMode = false;
+          state.selectedFurnId = null;
+          renderAll();
+        }
+      } else if (state.editFurnMode && state.selectedFurnId) {
+        if (e.key === 'r' || e.key === 'R') rotateSelectedFurniture();
+        else if ((e.key === 'Delete' || e.key === 'Backspace') && document.activeElement.tagName !== 'INPUT') {
+          deleteSelectedFurniture();
+        }
+      }
+    });
+  }
+
+  loadPersisted();
+  buildCatalog();
+  bindEvents();
+  updateSolarUi();
+  recompute(true);
+  updateHistoryButtons();
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+})();
