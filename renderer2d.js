@@ -620,6 +620,36 @@
           el('rect', { x: x + w - 17, y: y + 18, width: 12, height: h - 24, fill: '#b8905c', stroke, 'stroke-width': 1, rx: 3 }, grp);
           break;
 
+        case 'l_desk': {
+          // Tampo principal (faixa X) + retorno (faixa Y) formando o L (medidas em unidades SVG)
+          const armD = Math.min(60, h);
+          const armW = Math.min(60, w);
+          el('rect', { x, y, width: w, height: armD, fill: '#c99b66', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          el('rect', { x, y, width: armW, height: h - armD, fill: '#c99b66', stroke, 'stroke-width': sw, rx: 3 }, grp);
+          el('rect', { x: x + 6, y: y + 6, width: w - 12, height: armD - 12, fill: 'none', stroke: '#a46c3b', 'stroke-width': 0.9, rx: 2 }, grp);
+          // Monitor + teclado
+          el('rect', { x: x + w * 0.22, y: y + armD * 0.2, width: 26, height: 16, fill: '#0f172a', rx: 2 }, grp);
+          el('rect', { x: x + w * 0.22 + 4, y: y + armD * 0.2 + 3, width: 18, height: 10, fill: '#334155', rx: 1 }, grp);
+          el('rect', { x: x + w * 0.20, y: y + armD * 0.62, width: 20, height: 7, fill: '#64748b', rx: 1.5 }, grp);
+          break;
+        }
+
+        case 'server_rack':
+          el('rect', { x, y, width: w, height: h, fill: '#1e293b', stroke, 'stroke-width': sw, rx: 2 }, grp);
+          for (let uy = y + 8; uy < y + h - 6; uy += 11) {
+            el('rect', { x: x + 3, y: uy, width: w - 6, height: 8, fill: '#334155', stroke: '#475569', 'stroke-width': 0.6 }, grp);
+            el('circle', { cx: x + w - 7, cy: uy + 4, r: 1.8, fill: '#22c55e' }, grp);
+            el('circle', { cx: x + w - 12, cy: uy + 4, r: 1.8, fill: '#38bdf8' }, grp);
+          }
+          break;
+
+        case 'ti_bench':
+          el('rect', { x, y, width: w, height: h, fill: '#c99b66', stroke, 'stroke-width': sw, rx: 2 }, grp);
+          el('rect', { x: x + 3, y: y + 3, width: w - 6, height: h - 6, fill: '#2f4858', stroke: '#1e293b', 'stroke-width': 0.8, rx: 1 }, grp);
+          el('rect', { x: x + 4, y: y + 6, width: 18, height: 12, fill: '#0f172a', rx: 1.5 }, grp);
+          el('rect', { x: x + w - 20, y: y + h - 16, width: 14, height: 10, fill: '#f59e0b', rx: 1.5 }, grp);
+          break;
+
         case 'double_desk':
           el('rect', { x, y, width: w, height: h, fill: '#c99b66', stroke, 'stroke-width': sw, rx: 3 }, grp);
           // 2 Monitores + teclados (estação dupla)
@@ -877,6 +907,26 @@
 
       // Paredes internas (divisórias)
       for (const w of this.layout.interiorWalls) {
+        if (w.role === 'partition_glass_half') {
+          // Divisória do Escritório: base drywall + vidro acima (representado em planta por faixa dupla)
+          el('rect', {
+            x: w.x0 * U,
+            y: w.y0 * U,
+            width: (w.x1 - w.x0) * U,
+            height: (w.y1 - w.y0) * U,
+            fill: '#1e293b',
+          }, gWalls);
+          el('rect', {
+            x: w.x0 * U,
+            y: (w.y0 - 0.05) * U,
+            width: (w.x1 - w.x0) * U,
+            height: 4,
+            fill: '#bae6fd',
+            stroke: '#0284c7',
+            'stroke-width': 0.8,
+          }, gWalls);
+          continue;
+        }
         el('rect', {
           x: w.x0 * U,
           y: w.y0 * U,
@@ -971,6 +1021,18 @@
         el('rect', { x: d.doorX0 * U, y: (d.y - 0.06) * U, width: dw, height: 12, fill: '#bae6fd', stroke: '#0369a1', 'stroke-width': 1.4 }, gWalls);
         el('line', { x1: d.doorX0 * U + 2, y1: d.y * U - 1.5, x2: d.doorX0 * U + dw * 0.56, y2: d.y * U - 1.5, stroke: '#0c4a6e', 'stroke-width': 2.2 }, gWalls);
         el('line', { x1: d.doorX0 * U + dw * 0.44, y1: d.y * U + 2.5, x2: d.doorX1 * U - 2, y2: d.y * U + 2.5, stroke: '#0c4a6e', 'stroke-width': 2.2 }, gWalls);
+        return;
+      }
+
+      if (d.type === 'steel') {
+        // Porta de aço-carbono opaca (Sala de TI): folha maciça + batente + maçaneta
+        const h2 = (d.y1 - d.y0) * U;
+        el('rect', { x: (d.x - 0.06) * U, y: d.y0 * U, width: 12, height: h2, fill: '#3d4a57', stroke: '#1e293b', 'stroke-width': 1.4 }, gWalls);
+        el('rect', { x: (d.x - 0.055) * U + 2, y: d.y0 * U + 3, width: 9, height: h2 - 6, fill: '#4b5b6b', stroke: '#243244', 'stroke-width': 0.9 }, gWalls);
+        for (let k = 1; k <= 3; k++) {
+          el('line', { x1: (d.x - 0.05) * U + 2, y1: d.y0 * U + 3 + ((h2 - 6) / 4) * k, x2: (d.x + 0.04) * U - 2, y2: d.y0 * U + 3 + ((h2 - 6) / 4) * k, stroke: '#1f2937', 'stroke-width': 1 }, gWalls);
+        }
+        el('circle', { cx: (d.x + 0.02) * U, cy: d.y0 * U + h2 * 0.5, r: 2.6, fill: '#e2e8f0', stroke: '#64748b', 'stroke-width': 0.8 }, gWalls);
         return;
       }
 
