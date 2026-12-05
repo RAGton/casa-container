@@ -197,8 +197,8 @@
       T('ter_brita_2', 'terreno', 'Bita/pedrisco (contrapiso e drenos)', 'Pedrisco britado', 'm³', 88.00, (c) => Math.ceil(m2Interno * 0.15), 'Estimativa'),
 
       // ---------- 2. CONTÊINERES E ESTRUTURA METÁLICA ----------
-      T('est_container', 'contêineres', 'Contêiner Marítimo 40ft High Cube (usado)', 'Dry DC 40 HC, laudo estrutural e NF', 'un', 15000.00, 2, 'Frete incluso até Pontes e Lacerda · cenário alto R$ 18.000'),
-      T('est_frete', 'contêineres', 'Içamento com caminhão munck', 'Munck 12–22 t · 2 módulos na mesma mobilização', 'un', 3000.00, 2, 'Diária R$ 1.500–4.000 · içamento avulso R$ 1.800–7.500'),
+      T('est_container', 'contêineres', 'Contêiner Marítimo 40ft High Cube (usado)', 'Dry DC 40 HC, laudo estrutural e NF', 'un', 15000.00, 2, 'INCLUI frete até Pontes e Lacerda e descarregamento com munck · cenário alto R$ 18.000'),
+      T('est_frete', 'contêineres', 'Içamento com caminhão munck', 'Já incluso no valor do contêiner (sem custo adicional)', 'un', 0, 2, 'Coberto: os R$ 15.000 do contêiner já vêm com frete e descarregamento com munck'),
       T('est_jateamento', 'contêineres', 'Jateamento do contêiner (Sa 2)', 'Granalha de aço + operador', 'm²', 6.44, (c) => 2 * 85, 'SICRO-SP abr/2026 · ~85 m² de fachada por módulo'),
       T('est_epoxi', 'contêineres', 'Fundo epóxi bicomponente', 'Resinas AG / Renobase — 18 L (rend. 69,44/l)', 'L', 69.44, (c) => 2 * 85 / 8, 'ML: epóxi 18 L R$ 1.250 (R$ 69,44/l)'),
       T('est_pu', 'contêineres', 'Tinta PU (poliuretano) externa', 'Pintecnica / Maza — kit 3,6 L (rend. 30 m²)', 'L', 97.41, (c) => 2 * 85 / 10, 'ML: kit 3,6 L R$ 350,66'),
