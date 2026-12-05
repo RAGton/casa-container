@@ -1476,15 +1476,16 @@
     standard: 'ABNT NBR 15253 / NBR 6355 (Aço estrutural ZAR 230 / Z275 galvanizado a fogo)',
     // Versão leve dimensionada para o vão real de 3,50 m: pórticos de perfil U 100×50 a cada
     // 1,25 m (em vez de 7 tesouras treliçadas a cada 83 cm) + terças a cada 1,20 m.
-    // Reduz o aço do módulo de 620 kg para ~380 kg (−39%) sem perder rigidez — validar com o calculista.
-    totalWeightKg: 380,
+    // Reduz o aço do módulo de 620 kg para ~320 kg (−48%): 3 tesouras Warren (alt. 0,45 m) no lugar
+    // de 5 treliças + 7 tesouras, terças a cada 1,20 m — validar com o calculista (NBR 15253 + vento de MT).
+    totalWeightKg: 320,
     fasteners: 'Parafusos autobrocantes cabeça lentilha/sextavada Ø 4,8 × 19 mm (~1.600 un)',
     profiles: [
       { elem: 'Montantes Verticais (Painéis)', profile: 'Perfil Ue 90 × 40 × 12 × 0,95 mm', spacing: 'A cada 60 cm (eixo)', qty: '34 peças (3,1–4,5 m)' },
       { elem: 'Guias Inferior e Superior', profile: 'Perfil U 90 × 40 × 0,95 mm', spacing: 'Base e topo das paredes', qty: '32 m lineares' },
       { elem: 'Vergas Vãos / Portas Vidro', profile: 'Caixa Dupla 2×Ue 200 × 50 × 1,25 mm', spacing: 'Vão livre 3,50 m e 1,30 m', qty: '14 m lineares' },
-      { elem: 'Pórticos de Cobertura (vão 3,50 m)', profile: 'Perfil U 100 × 50 × 1,25 mm + travessa U 75', spacing: 'A cada 1,25 m (4 pórticos)', qty: '4 pórticos (em vez de 7 tesouras treliçadas)' },
-      { elem: 'Terças & Ripa de Cobertura', profile: 'Perfil Cartola 50 × 30 × 0,95 mm', spacing: 'A cada 1,20 m (inclinação 12%)', qty: '6 linhas (24 m)' },
+      { elem: 'Tesouras de Cobertura (vão 3,50 m)', profile: 'Treliça Warren: 2 banzos + montantes/diagonais, altura 0,45 m', spacing: 'A cada 1,60 m (3 tesouras)', qty: '3 tesouras (em vez de 5 treliças + 7 tesouras)' },
+      { elem: 'Terças & Ripa de Cobertura', profile: 'Perfil Cartola 50 × 30 × 0,95 mm', spacing: 'A cada 1,20 m (inclinação 12%)', qty: '5 linhas (20 m)' },
       { elem: 'Contraventamento em X', profile: 'Fita Aço Galvanizado 50 × 0,95 mm', spacing: 'Cantos estruturais + platibanda', qty: '25 m lineares' },
     ],
   };

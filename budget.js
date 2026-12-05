@@ -82,8 +82,8 @@
     pintura_pu_container: 4800.00, // un (jateamento Sa 2 R$ 6,44/m² + fundo epóxi R$ 69,44/l + PU R$ 350,66/3,6L · ~85 m² de fachada)
     cortes_requadros: 5500.00,     // vb (corte + metalon estrutural)
     // Estrutura leve (380 kg no módulo, vão 3,50 m) + telha sanduíche EPS 50 mm + solda/montagem
-    // material R$ 271/m² + telha R$ 130/m² + M.O. R$ 154/m²
-    steel_frame_telhado: 555.00,   // m² (estrutura metálica leve + telha sanduíche EPS 50 mm + montagem)
+    // material R$ 229/m² (320 kg a R$ 12,50) + telha R$ 130/m² + M.O. R$ 151/m²
+    steel_frame_telhado: 510.00,   // m² (3 tesouras Warren alt. 0,45 m + telha sanduíche EPS 50 mm + montagem)
     sf_autoportante: 2800.00,      // vb (3 pilares borda dir. + 2 sapatinhas + placa provisória)
     sobretelhado_containers: 295.00,// m² (sobre-telhado ventilado sobre containers)
     varanda_coberta: 740.00,       // m² (deck madeira + pilares + cobertura)
