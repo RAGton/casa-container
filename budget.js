@@ -24,6 +24,22 @@
     alto: { key: 'alto', label: 'Alto Padrão (1,32×)', factor: 1.32 },
   };
 
+  // Base de preços regional (Pontes e Lacerda/MT · set/2026).
+  // A "version" controla a migração: preço customizado salvo antes da reprecificação é descartado,
+  // senão ele continuaria vencendo o padrão novo e a tela mostraria valor antigo (ex.: container 20.000).
+  const PRICE_BASE = {
+    regiao: 'Pontes e Lacerda/MT',
+    ref: 'set/2026',
+    version: 'mt-2026-09',
+    rebasedKeys: [
+      'container_40hc',
+      'frete_munck',
+      'cimento_cp2_saco50',
+      'concreto_fck25_sem_cimento',
+      'aco_ca50',
+    ],
+  };
+
   // Preços unitários de referência editáveis pelo usuário (em R$)
   const DEFAULT_PRICES = {
     limpeza_terreno: 6.50,         // m²
@@ -276,6 +292,7 @@
   const api = {
     DEFAULT_PRICES,
     FINISH_MULTIPLIERS,
+    PRICE_BASE,
     computeBudget,
     budgetToCsv,
   };
