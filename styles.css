@@ -1432,6 +1432,122 @@ body.night-mode .viewport-area {
   }
 }
 
+/* ============ PAINEL DE CORES EM TEMPO REAL (3D) ============ */
+.palette-control {
+  position: absolute;
+  top: 128px;
+  right: 14px;
+  width: 236px;
+  background: rgba(15, 20, 27, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 8px 10px;
+  z-index: 12;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.palette-body.collapsed {
+  display: none;
+}
+
+.palette-swatches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 8px;
+}
+
+.palette-sw {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.palette-sw input[type="color"] {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.palette-sw label {
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-presets {
+  margin-top: 8px;
+}
+
+.palette-cap {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.palette-preset-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.palette-preset {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  padding: 4px 5px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.palette-preset:hover {
+  border-color: var(--accent);
+}
+
+.palette-preset i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  flex: 0 0 auto;
+}
+
+.palette-note {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+@media (max-width: 960px) {
+  .palette-control {
+    top: 112px;
+    width: 210px;
+  }
+}
+
 /* ================= ABA COMPRAS ================= */
 .cmp-resumo { margin: 14px 0 18px; }
 .cmp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }

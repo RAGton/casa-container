@@ -7,7 +7,7 @@
   <title>Projeto Interativo — Casa Container 40ft HC + Terreno 50×10m</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=22" />
+  <link rel="stylesheet" href="styles.css?v=23" />
   <script type="importmap">
     {
       "imports": {
@@ -134,6 +134,22 @@
             <div class="solar-sliders">
               <label><span>Hora</span><input id="slSolarHour" type="range" min="6" max="18" step="0.25" value="10.5" /></label>
               <label><span>Norte</span><input id="slNorthDeg" type="range" min="0" max="345" step="15" value="0" /></label>
+            </div>
+          </div>
+
+          <div id="palettePanel3d" class="palette-control">
+            <div class="palette-head">
+              <strong>Cores em Tempo Real</strong>
+              <button id="btnPaletteToggle" class="mini-btn" title="Recolher">&#9662;</button>
+            </div>
+            <div class="palette-body" id="paletteBody3d">
+              <div class="palette-swatches" id="paletteSwatches"></div>
+              <div class="palette-presets">
+                <span class="palette-cap">Presets</span>
+                <div id="palettePresets" class="palette-preset-grid"></div>
+              </div>
+              <button id="btnPaletteReset" class="mini-btn" style="width:100%;margin-top:6px">Restaurar padrao</button>
+              <p class="palette-note">Cores salvas neste navegador (localStorage).</p>
             </div>
           </div>
 
@@ -361,12 +377,12 @@
     <div id="dossierContent" class="dossier-sheet"></div>
   </div>
 
-  <script src="data.js?v=22"></script>
-  <script src="budget.js?v=22"></script>
-  <script src="renderer2d.js?v=22"></script>
-  <script src="lot2d.js?v=22"></script>
-  <script src="section.js?v=22"></script>
-  <script src="compras.js?v=22"></script>
-  <script type="module" src="app.js?v=22"></script>
+  <script src="data.js?v=23"></script>
+  <script src="budget.js?v=23"></script>
+  <script src="renderer2d.js?v=23"></script>
+  <script src="lot2d.js?v=23"></script>
+  <script src="section.js?v=23"></script>
+  <script src="compras.js?v=23"></script>
+  <script type="module" src="app.js?v=23"></script>
 </body>
 </html>
