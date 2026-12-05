@@ -1,4 +1,4 @@
-const CACHE_NAME = 'casa-container-v16';
+const CACHE_NAME = 'casa-container-v17';
 const CORE_ASSETS = [
   './',
   './index.html',
