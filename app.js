@@ -1,12 +1,34 @@
 /**
  * Controlador principal: Planta 2D, Terreno 50x10m, Obra 3D (Three.js PBR + 10 Fases), Engenharia & Gestão Financeira
  */
-import { Renderer3D } from './renderer3d.js?v=27';
+import { Renderer3D } from './renderer3d.js?v=28';
 
 (function () {
   'use strict';
 
-  const STORAGE_KEY = 'casa_container_v13';
+  const STORAGE_KEY = 'casa_container_v14';
+
+  // ================= PALETA DE CORES EM TEMPO REAL =================
+  const PALETTE_KEYS = [
+    { key: 'container', label: 'Contêiner' },
+    { key: 'telhado', label: 'Telha' },
+    { key: 'estrutura', label: 'Estrutura' },
+    { key: 'gesso', label: 'Gesso' },
+    { key: 'paredeSF', label: 'Parede SF' },
+    { key: 'piso', label: 'Piso' },
+  ];
+
+  const PALETTE_PRESETS = [
+    { id: 'areia', label: 'Areia/Grafite', colors: { container: '#cdc1a8', telhado: '#e9ecef', estrutura: '#1e242c', gesso: '#f4f1ea', paredeSF: '#e9e6df', piso: '#e6e1d7' } },
+    { id: 'salvia', label: 'Verde Sálvia', colors: { container: '#b7c4b0', telhado: '#f1f3ef', estrutura: '#22302a', gesso: '#e8efe6', paredeSF: '#dfe7dd', piso: '#e2e8de' } },
+    { id: 'terracota', label: 'Terracota', colors: { container: '#c98f6d', telhado: '#f6efe9', estrutura: '#33241d', gesso: '#f3e7dd', paredeSF: '#ecdbcd', piso: '#eee0d3' } },
+    { id: 'petroleo', label: 'Azul Petróleo', colors: { container: '#8fa8b5', telhado: '#eef3f6', estrutura: '#1b2b33', gesso: '#e3edf2', paredeSF: '#d8e5ec', piso: '#dde6ea' } },
+    { id: 'grafite', label: 'Grafite', colors: { container: '#6f7680', telhado: '#dfe3e6', estrutura: '#14181d', gesso: '#dfe2e6', paredeSF: '#d5d9de', piso: '#d9dde2' } },
+    { id: 'offwhite', label: 'Off-white', colors: { container: '#e3ddd2', telhado: '#fbfbfa', estrutura: '#2a2e33', gesso: '#faf8f4', paredeSF: '#f6f4ef', piso: '#f2efe9' } },
+  ];
+
+  const PALETTE_DEFAULT = Object.assign({}, PALETTE_PRESETS[0].colors);
+
 
   const state = {
     config: Object.assign({}, CasaData.DEFAULT_CONFIG),
@@ -57,6 +79,7 @@ import { Renderer3D } from './renderer3d.js?v=27';
     stageStatus: {},
     actualSpent: {},
     monthlyBudget: 15000,
+    palette: Object.assign({}, PALETTE_DEFAULT),
   };
 
   let playTimer = null;
@@ -170,6 +193,7 @@ import { Renderer3D } from './renderer3d.js?v=27';
       if (parsed.monthlyBudget) state.monthlyBudget = Math.max(1000, Number(parsed.monthlyBudget) || 15000);
       if (typeof parsed.solarHour === 'number') state.solarHour = parsed.solarHour;
       if (typeof parsed.northDeg === 'number') state.northDeg = parsed.northDeg;
+      if (parsed.palette) Object.assign(state.palette, parsed.palette);
       if (Array.isArray(parsed.furniture) && parsed.customFurniture) {
         state.furniture = parsed.furniture;
         state.customFurniture = true;
@@ -200,6 +224,7 @@ import { Renderer3D } from './renderer3d.js?v=27';
           monthlyBudget: state.monthlyBudget,
           solarHour: state.solarHour,
           northDeg: state.northDeg,
+          palette: state.palette,
           customFurniture: state.customFurniture,
           furniture: state.customFurniture ? state.furniture : null,
         })
@@ -282,6 +307,12 @@ import { Renderer3D } from './renderer3d.js?v=27';
     valRightDespensa: document.getElementById('valRightDespensa'),
     valRightBanho: document.getElementById('valRightBanho'),
     valRightVisitas: document.getElementById('valRightVisitas'),
+    palettePanel3d: document.getElementById('palettePanel3d'),
+    paletteBody3d: document.getElementById('paletteBody3d'),
+    paletteSwatches: document.getElementById('paletteSwatches'),
+    palettePresets: document.getElementById('palettePresets'),
+    btnPaletteToggle: document.getElementById('btnPaletteToggle'),
+    btnPaletteReset: document.getElementById('btnPaletteReset'),
   };
 
   const r2d = new Renderer2D(els.canvas2dHost, {
@@ -605,6 +636,46 @@ import { Renderer3D } from './renderer3d.js?v=27';
     if (state.activeView === '3d') r3d.setState(state);
   }
 
+  // ================= PAINEL DE CORES (UI) =================
+  function applyPaletteTo3D() {
+    r3d.setPalette(state.palette);
+  }
+
+  function renderPalettePanel() {
+    if (!els.paletteSwatches) return;
+    els.paletteSwatches.innerHTML = PALETTE_KEYS.map(
+      (p) => `<div class="palette-sw">
+        <input type="color" id="palIn_${p.key}" value="${state.palette[p.key]}" data-pal-key="${p.key}" />
+        <label for="palIn_${p.key}">${p.label}</label>
+      </div>`
+    ).join('');
+
+    els.paletteSwatches.querySelectorAll('[data-pal-key]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        state.palette[inp.getAttribute('data-pal-key')] = inp.value;
+        applyPaletteTo3D();
+        savePersisted();
+      });
+    });
+
+    els.palettePresets.innerHTML = PALETTE_PRESETS.map(
+      (pr) => `<button class="palette-preset" data-pal-preset="${pr.id}" title="${pr.label}">
+        <i style="background:${pr.colors.container}"></i>${pr.label}
+      </button>`
+    ).join('');
+
+    els.palettePresets.querySelectorAll('[data-pal-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = PALETTE_PRESETS.find((p) => p.id === btn.getAttribute('data-pal-preset'));
+        if (!preset) return;
+        Object.assign(state.palette, preset.colors);
+        renderPalettePanel();
+        applyPaletteTo3D();
+        savePersisted();
+      });
+    });
+  }
+
   function buildCatalog() {
     els.furnitureCatalog.innerHTML = CasaData.FURNITURE_CATALOG.map(
       (c) => `<button class="catalog-btn" data-add-kind="${c.kind}">+ ${c.label}</button>`
@@ -916,6 +987,18 @@ import { Renderer3D } from './renderer3d.js?v=27';
       }
     });
 
+    els.btnPaletteToggle.addEventListener('click', () => {
+      const collapsed = els.paletteBody3d.classList.toggle('collapsed');
+      els.btnPaletteToggle.innerHTML = collapsed ? '&#9654;' : '&#9662;';
+    });
+
+    els.btnPaletteReset.addEventListener('click', () => {
+      Object.assign(state.palette, PALETTE_DEFAULT);
+      renderPalettePanel();
+      applyPaletteTo3D();
+      savePersisted();
+    });
+
     els.btnShowOutlets.addEventListener('click', () => {
       state.showOutlets3D = !state.showOutlets3D;
       els.btnShowOutlets.classList.toggle('active', state.showOutlets3D);
@@ -982,7 +1065,7 @@ import { Renderer3D } from './renderer3d.js?v=27';
 
     els.btnSaveJson.addEventListener('click', () => {
       const data = {
-        version: 'casa-container-v13',
+        version: 'casa-container-v14',
         exportedAt: new Date().toISOString(),
         config: state.config,
         soilType: state.soilType,
@@ -1274,12 +1357,14 @@ import { Renderer3D } from './renderer3d.js?v=27';
   initComprasDb();
   window.__casaR3D = r3d;
   buildCatalog();
+  renderPalettePanel();
+  applyPaletteTo3D();
   bindEvents();
   updateSolarUi();
   recompute(true);
   updateHistoryButtons();
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js?v=20').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=21').catch(() => {});
   }
 })();
