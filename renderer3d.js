@@ -1346,6 +1346,12 @@ export class Renderer3D {
     const yFront = hy + b.steelY1;
     const hWall = this.cutaway ? 1.75 : (contTop - elev);
 
+    // Estrutura do telhado do SF (versão leve): 3 tesouras Warren, altura 0,45 m, terças a cada ~1,20 m
+    const trussXs = [hx + b.midX0 + 0.18, hx + 4.19, hx + b.midX1 - 0.18];
+    const nPurlins = 5;
+    const chordThick = 0.05;
+    const webH = 0.45;
+
     // 3 Pilares estruturais auto-portantes na borda direita (x=5,90 m) permitindo erguer o SF antes do Container 2
     for (const py of [yBack + 0.12, hy + b.salaSplitY, yFront - 0.12]) {
       this._addBox(parent, 0.08, hWall, 0.08, x1, py, elev, this.mats.steelFrame);
@@ -1379,6 +1385,38 @@ export class Renderer3D {
     this._addBox(parent, C.PATIO_W, 0.16, 0.07, hx + 4.19, yRecep, contTop - 0.22, m);
     this._addBox(parent, C.PATIO_W, 0.10, 0.05, hx + 4.19, hy + b.salaSplitY, contTop - 0.14, m);
 
+    // ===== Forro de gesso fechando os perfis do Steel Frame =====
+    // O esqueleto (montantes, guias e vergas) fica ENTRE duas faces de forro de gesso
+    // com lã de rocha no miolo — assim nenhum perfil fica exposto (NBR 15253 + acabamento).
+    const drywallT = 0.035;
+    const drywallZ = elev + hWall / 2;
+    const yDoorL = [hy + b.steelY0 + 1.50, hy + b.steelY0 + 2.45]; // vão da porta (parede esquerda)
+    const yDoorR = [hy + b.steelY0 + 1.30, hy + b.steelY0 + 2.45]; // passagem (parede direita)
+    const segsParede = (y0, y1, vao) => {
+      if (!vao) return [[y0, y1]];
+      return [[y0, vao[0]], [vao[1], y1]].filter((s) => s[1] - s[0] > 0.05);
+    };
+    // Parede esquerda (x0): forro interno do lado da sala central
+    for (const [sy0, sy1] of segsParede(yBack, yFront, yDoorL)) {
+      this._addBox(parent, drywallT, hWall, sy1 - sy0, x0 + 0.032, (sy0 + sy1) / 2, drywallZ, this.mats.steelFrameWall);
+    }
+    // Parede direita (x1): forro interno do lado da sala central
+    for (const [sy0, sy1] of segsParede(yBack, yFront, yDoorR)) {
+      this._addBox(parent, drywallT, hWall, sy1 - sy0, x1 - 0.032, (sy0 + sy1) / 2, drywallZ, this.mats.steelFrameWall);
+    }
+    // Fechamento da parede de fundo (yBack) e da recepção (yRecep)
+    this._addBox(parent, C.PATIO_W - 0.06, hWall, drywallT, hx + 4.19, yBack + 0.032, drywallZ, this.mats.steelFrameWall);
+    this._addBox(parent, C.PATIO_W - 0.06, hWall, drywallT, hx + 4.19, yRecep - 0.032, drywallZ, this.mats.steelFrameWall);
+
+    // Registro da estrutura do steel frame (para conferência e painel técnico)
+    this.stats = Object.assign(this.stats || {}, {
+      tesourasSF: trussXs.length,
+      tercasSF: nPurlins,
+      alturaTreliça: webH,
+      vaoTransversalM: 3.50,
+      forroGesso: true,
+    });
+
     if (this.cutaway) return;
 
     // Clerestório traseiro elevado + diagonais em X de contraventamento
@@ -1394,13 +1432,10 @@ export class Renderer3D {
     // 3 Tesouras inclinadas longitudinais (Warren) — versão leve para o vão de 3,50 m:
     // menos treliças, mas com perfil mais alto (webH 0,45 m) para preservar a rigidez.
     // Ajustar com o calculista (NBR 15253 + vento de MT) antes de executar.
-    const trussXs = [hx + b.midX0 + 0.18, hx + 4.19, hx + b.midX1 - 0.18];
     const slopeAtY = (y) => {
       const t = (y - yBack) / totalLen;
       return zBackTop + t * (zFrontTop - zBackTop);
     };
-    const chordThick = 0.05;
-    const webH = 0.45;
     for (const tx of trussXs) {
       this._addSlopedSlab(parent, tx - 0.025, tx + 0.025, yBack - 0.08, yEave, zBackTop - chordThick, zFrontTop - chordThick, chordThick, m);
       this._addSlopedSlab(parent, tx - 0.025, tx + 0.025, yBack - 0.08, yEave, zBackTop - webH, zFrontTop - webH, chordThick, m);
@@ -1424,15 +1459,7 @@ export class Renderer3D {
       }
     }
 
-    // Terças metálicas transversais (Cartola) a cada ~1,20 m conectando as 3 treliças
-    const nPurlins = 5;
-    // Registro da estrutura do steel frame (para conferência e painel técnico)
-    this.stats = Object.assign(this.stats || {}, {
-      tesourasSF: trussXs.length,
-      tercasSF: nPurlins,
-      alturaTreliça: webH,
-      vaoTransversalM: 3.50,
-    });
+    // Terças metálicas transversais (Cartola) a cada ~1,20 m conectando as 3 tesouras
     for (let i = 0; i <= nPurlins; i++) {
       const py = yBack + (i * totalLen) / nPurlins;
       const pz = slopeAtY(py);
