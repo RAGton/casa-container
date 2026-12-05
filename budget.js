@@ -1,0 +1,287 @@
+/**
+ * Estimador de Custos Paramétrico (SINAPI/Mercado BR) para Casa Container + Terreno 50x10m
+ *
+ * BASE DE PREÇOS ATUALIZADA — Pontes e Lacerda / MT (interior), referência set/2026
+ * ------------------------------------------------------------------------------
+ * Container 40ft HC usado .... R$ 15.000/un (cotação real na região, parcelado)
+ *                            + R$  3.000/un (transporte até P&L + içamento munck)
+ *                            = R$ 18.000/un no pior caso (frete incluso)
+ * Cimento CP II-32 (50 kg) ... R$ 64,50/saco (faixa R$ 59,00–70,00 · média)
+ *                            ref. SINAPI MT set/2026: R$ 55,00/saco (1,10/kg)
+ *                            compras públicas MT: R$ 49,00/saco
+ * Concreto fck 25 MPa em obra . R$ 757,80/m³ = cimento R$ 412,80 (6,4 sacos/m³)
+ *                            + areia/brita/mão de obra R$ 345,09
+ *                            ref. SINAPI MT 94965 (set/2026): R$ 697,09/m³ com cimento a R$ 55
+ * Aço CA-50 armado ........... R$ 13,55/kg (Sinfra-MT 10/2026)
+ */
+(function (root) {
+  'use strict';
+
+  const FINISH_MULTIPLIERS = {
+    economico: { key: 'economico', label: 'Econômico (0,82×)', factor: 0.82 },
+    medio: { key: 'medio', label: 'Padrão Médio (1,00×)', factor: 1.00 },
+    alto: { key: 'alto', label: 'Alto Padrão (1,32×)', factor: 1.32 },
+  };
+
+  // Preços unitários de referência editáveis pelo usuário (em R$)
+  const DEFAULT_PRICES = {
+    limpeza_terreno: 6.50,         // m²
+    muro_alvenaria: 285.00,        // m² (bloco + pilar + cinta + reboco)
+    portao_correr: 6800.00,        // vb (4,40m + trilho + motor)
+    escavacao_sapata: 85.00,       // m³
+    cimento_cp2_saco50: 64.50,    // un (saco 50 kg · CP II-32 · faixa 59–70 em MT/2026)
+    // Concreto fck 25 MPa feito em obra (betoneira): material SEM cimento (areia + brita + outros)
+    // = SINAPI MT 94965 (R$ 605,63 de material − R$ 352,00 de cimento) · mão de obra à parte (R$ 91,46/m³)
+    concreto_fck25_sem_cimento: 253.63, // m³ (material: areia + brita, SEM cimento)
+    aco_ca50: 13.55,               // kg armado (Sinfra-MT 10/2026: R$ 13,55/kg)
+    chapas_ancoragem: 240.00,      // un (chapa 200x200 + chumbadores)
+    piso_painel_wall: 490.00,      // m² (vigas U150 + placas 40mm)
+    piso_steel_deck: 610.00,       // m² (vigas W150 + MF50 + concreto)
+    piso_radier: 360.00,           // m² (mureta + aterro + radier)
+    garagem_estrutura: 1150.00,    // m² (piso + pilares + cobertura)
+    paver_acesso: 145.00,          // m²
+    container_40hc: 15000.00,      // un (40ft HC usado · cotação real MT/interior, parcelado)
+    frete_munck: 3000.00,          // un (transporte até Pontes e Lacerda + içamento munck · 2 módulos na mesma mobilize)
+    pintura_pu_container: 4800.00, // un (jateamento + fundo epóxi + PU)
+    cortes_requadros: 5500.00,     // vb (corte + metalon estrutural)
+    steel_frame_telhado: 690.00,   // m² (estrutura + telha sanduíche)
+    sf_autoportante: 2800.00,      // vb (3 pilares borda dir. + 2 sapatinhas + placa provisória)
+    sobretelhado_containers: 295.00,// m² (sobre-telhado ventilado sobre containers)
+    varanda_coberta: 740.00,       // m² (deck madeira + pilares + cobertura)
+    pergola_madeira: 420.00,       // m²
+    isolamento_drywall: 185.00,    // m² (lã de rocha + placas ST/RU)
+    torre_caixa_agua: 4800.00,     // vb (torre metálica 4,5m + caixa 2.000L + barrilete Ø32mm)
+    hidraulica_fossa: 15800.00,    // vb (água fria, esgoto, CG + fossa/sumidouro)
+    eletrica_qdc: 16200.00,        // vb (QDC 24 DIN, DPS/IDR, equipot. containers, fiação)
+    automacao_residencial: 11800.00,// vb (Hub Zigbee/Matter, Wi-Fi 6, cenas, fechadura, 4 câmeras PoE)
+    esquadrias_vidro: 980.00,      // m² (portas/janelas alumínio + temperado)
+    pisos_revest: 165.00,          // m² (porcelanato/vinílico + argamassa)
+    loucas_metais_box: 11200.00,   // vb (2 banhos completos + WC separado)
+    pintura_interna: 48.00,        // m²
+    marcenaria_basica: 24500.00,   // vb (cozinha, closet, bancada dupla)
+    paisagismo_iluminacao: 6800.00,// vb (grama, árvore, luminárias LED)
+    mao_obra_percent: 0.32,        // fração estimada sobre serviços não-fornecidos instalados
+  };
+
+  function round2(v) {
+    return Math.round(v * 100) / 100;
+  }
+
+  function computeBudget(layout, footings, options) {
+    const opts = Object.assign(
+      {
+        floorSystem: 'painel_wall',
+        finishLevel: 'medio',
+        includeWalls: true,
+        includeGarage: true,
+        includeLabor: true,
+        includeFurniture: true,
+        includeAutomation: true,
+        customPrices: {},
+      },
+      options || {}
+    );
+
+    const prices = Object.assign({}, DEFAULT_PRICES, opts.customPrices || {});
+    const finishFactor = (FINISH_MULTIPLIERS[opts.finishLevel] || FINISH_MULTIPLIERS.medio).factor;
+    const L = layout.constants.LOT;
+
+    const items = [];
+    const add = (id, stage, label, unit, qty, priceKey, optsItem) => {
+      const o = optsItem || {};
+      if (o.enabled === false) return;
+      const unitPrice = Number(prices[priceKey]) || 0;
+      const mult = o.applyFinish ? finishFactor : 1;
+      const materialVal = round2(qty * unitPrice * mult * (o.laborIncludedInUnit ? 0.68 : 1));
+      // laborRatio 0 é válido (ex.: container é produto, sem mão de obra embutida) — não cair no padrão 0,25
+      const laborRatio = o.laborIncludedInUnit ? 0.32 : (o.laborRatio !== undefined ? o.laborRatio : 0.25);
+      const laborVal = opts.includeLabor ? round2(qty * unitPrice * mult * laborRatio) : 0;
+      const total = round2(materialVal + laborVal);
+
+      items.push({
+        id,
+        stage,
+        label,
+        unit,
+        qty: round2(qty),
+        priceKey,
+        unitPrice: round2(unitPrice),
+        finishMult: mult,
+        materialVal,
+        laborVal,
+        total,
+      });
+    };
+
+    // Etapa 1: Terreno, Muros & Portão
+    add('b_limpeza', 1, 'Limpeza e locação do terreno (10×50 m)', 'm²', L.AREA, 'limpeza_terreno', { laborIncludedInUnit: true });
+    const wallPerimeter = 2 * L.L + 2 * L.W - L.GATE.width; // ~115.6 m
+    const wallArea = round2(wallPerimeter * L.WALL_H);
+    add('b_muros', 1, 'Muros de alvenaria (laterais, fundos e frente)', 'm²', wallArea, 'muro_alvenaria', {
+      enabled: opts.includeWalls,
+      laborIncludedInUnit: true,
+    });
+    add('b_portao', 1, 'Portão de correr único (4,40 m) + trilho + motor', 'vb', 1, 'portao_correr', {
+      enabled: opts.includeWalls,
+      laborIncludedInUnit: true,
+    });
+
+    // Etapa 2: 6 Sapatas Container 1 (Esquerdo) + 2 apoios SF
+    add('b_escav1', 2, 'Escavação das 6 sapatas do Container 1 (Esquerdo)', 'm³', footings.totals.excavationPhase2M3, 'escavacao_sapata', { laborIncludedInUnit: true });
+    add('b_cimento1', 2, 'Cimento CP II-32 (saco 50 kg · 6,4 sacos/m³) — 6 sapatas C1 + pilares', 'un', round2(footings.totals.concretePhase2M3 * 6.4), 'cimento_cp2_saco50', { laborRatio: 0.0 });
+    add('b_concreto1', 2, 'Concreto fck 25 MPa feito em obra (betoneira: areia + brita + mão de obra, sem cimento)', 'm³', footings.totals.concretePhase2M3, 'concreto_fck25_sem_cimento', { laborRatio: 0.3606 });
+    add('b_aco1', 2, 'Aço CA-50 armado (6 sapatas C1)', 'kg', footings.totals.rebarPhase2Kg, 'aco_ca50', { laborRatio: 0.22 });
+    add('b_chapas1', 2, 'Chapas metálicas 200×200 mm + chumbadores (C1)', 'un', 6, 'chapas_ancoragem', { laborRatio: 0.15 });
+
+    // Etapa 3: 1º Container (Esquerdo — Suíte & Escritório)
+    add('b_cont1', 3, '1× Container Marítimo 40ft High Cube (Esquerdo · Suíte/Escritório)', 'un', 1, 'container_40hc', { laborRatio: 0.0 });
+    add('b_munck1', 3, 'Transporte em prancha + içamento munck (Container 1)', 'un', 1, 'frete_munck', { laborIncludedInUnit: true });
+    add('b_pint_cont1', 3, 'Jateamento, fundo epóxi e pintura PU (Container 1)', 'un', 1, 'pintura_pu_container', { laborIncludedInUnit: true });
+
+    // Etapa 4: Piso Central + Steel Frame Auto-Portante (antes do Container 2)
+    const floorKeyMap = {
+      painel_wall: ['Piso Central: Vigas Metálicas + Painel Wall 40 mm', 'piso_painel_wall'],
+      steel_deck: ['Piso Central: Steel Deck MF-50 + Concreto 10 cm', 'piso_steel_deck'],
+      radier: ['Piso Central: Radier 12 cm sobre Aterro Compactado', 'piso_radier'],
+    };
+    const fl = floorKeyMap[opts.floorSystem] || floorKeyMap.painel_wall;
+    add('b_piso_sf', 4, fl[0], 'm²', 17.50, fl[1], { laborIncludedInUnit: true });
+    add('b_telhado_sf', 4, 'Esqueleto Light Steel Framing (5,00×3,50 m) + Tesouras', 'm²', layout.summary.steelArea, 'steel_frame_telhado', { laborIncludedInUnit: true });
+    add('b_sf_autoport', 4, 'Sistema Auto-Portante SF (3 pilares borda dir. + 2 apoios + painel provisório)', 'vb', 1, 'sf_autoportante', { laborIncludedInUnit: true });
+
+    // Etapa 5: +6 Sapatas Container 2 (Direito) + 4 Varanda
+    add('b_escav2', 5, 'Escavação das +6 sapatas do Container 2 (Direito) + Varanda', 'm³', footings.totals.excavationPhase5M3, 'escavacao_sapata', { laborIncludedInUnit: true });
+    add('b_cimento2', 5, 'Cimento CP II-32 (saco 50 kg · 6,4 sacos/m³) — +6 sapatas C2 + 4 Varanda', 'un', round2(footings.totals.concretePhase5M3 * 6.4), 'cimento_cp2_saco50', { laborRatio: 0.0 });
+    add('b_concreto2', 5, 'Concreto fck 25 MPa feito em obra (betoneira: areia + brita + mão de obra, sem cimento)', 'm³', footings.totals.concretePhase5M3, 'concreto_fck25_sem_cimento', { laborRatio: 0.3606 });
+    add('b_aco2', 5, 'Aço CA-50 armado (+6 sapatas C2 + Varanda)', 'kg', footings.totals.rebarPhase5Kg, 'aco_ca50', { laborRatio: 0.22 });
+    add('b_chapas2', 5, 'Chapas metálicas 200×200 mm + chumbadores (C2 + Varanda)', 'un', 10, 'chapas_ancoragem', { laborRatio: 0.15 });
+
+    // Etapa 6: 2º Container (Direito — Cozinha & Visitas)
+    add('b_cont2', 6, '1× Container Marítimo 40ft High Cube (Direito · Cozinha/Visitas)', 'un', 1, 'container_40hc', { laborRatio: 0.0 });
+    add('b_munck2', 6, 'Transporte em prancha + içamento munck (Container 2)', 'un', 1, 'frete_munck', { laborIncludedInUnit: true });
+    add('b_pint_cont2', 6, 'Jateamento, fundo epóxi e pintura PU (Container 2)', 'un', 1, 'pintura_pu_container', { laborIncludedInUnit: true });
+
+    // Etapa 7: Telhados, Varanda, Calçada Alta Pátio & Pérgola
+    add('b_cortes', 7, 'Cortes estruturais e requadros em metalon nos 2 containers', 'vb', 1, 'cortes_requadros', { laborIncludedInUnit: true });
+    add('b_sobretelhado', 7, 'Sobre-telhado termoacústico ventilado + Telhado diagonal', 'm²', layout.summary.containersArea, 'sobretelhado_containers', { laborIncludedInUnit: true });
+    add('b_varanda', 7, 'Varanda Frontal Coberta + Recepção (3,50×1,00m) + Calçada Alta Pátio', 'm²', round2(layout.summary.deckArea + 3.50 + 8.50), 'varanda_coberta', { laborIncludedInUnit: true });
+    add('b_pergola', 7, 'Pérgola em madeira tratada sobre o pátio', 'm²', 7.70, 'pergola_madeira', { laborIncludedInUnit: true });
+
+    // Etapa 8: Drywall Integral, Recepção Fechada, Hidráulica, Elétrica & Automação
+    const wallSurfaceM2 = 174; // paredes internas + forro dos dois containers + sala + despensa + recepção
+    add('b_drywall', 8, 'Isolamento lã de rocha + Drywall interno integral (containers + Recepção)', 'm²', wallSurfaceM2, 'isolamento_drywall', { laborIncludedInUnit: true });
+    add('b_torre_agua', 8, 'Torre metálica (H=4,5m) + Caixa d’água 2.000 L + Barrilete Ø32mm', 'vb', 1, 'torre_caixa_agua', { laborIncludedInUnit: true });
+    add('b_hidra', 8, 'Ramais água fria, espera Lavanderia fundão, esgoto, CG e Fossa Frontal', 'vb', 1, 'hidraulica_fossa', { laborIncludedInUnit: true });
+    add('b_elet', 8, 'Elétrica NBR 5410: QDC 24 DIN, DPS/IDR e Equipotencialização', 'vb', 1, 'eletrica_qdc', { laborIncludedInUnit: true });
+    add('b_automacao', 8, 'Automação Residencial (Hub, Wi-Fi 6, Cenas, Fechadura, 4 Câmeras)', 'vb', 1, 'automacao_residencial', {
+      enabled: opts.includeAutomation,
+      laborIncludedInUnit: true,
+    });
+
+    // Etapa 9: Esquadrias, Pisos, Banheiros & Pintura
+    add('b_esquad', 9, 'Esquadrias alumínio + porta pivotante Recepção + fechamento lateral telhado', 'm²', 30.5, 'esquadrias_vidro', {
+      applyFinish: true,
+      laborIncludedInUnit: true,
+    });
+    add('b_pisos', 9, 'Pisos e revestimentos (vinílico/porcelanato/azulejo)', 'm²', layout.summary.coveredInternalArea, 'pisos_revest', {
+      applyFinish: true,
+      laborIncludedInUnit: true,
+    });
+    add('b_loucas', 9, 'Louças, metais, box walk-in suíte, bancada 1,44m e banho visitas', 'vb', 1, 'loucas_metais_box', {
+      applyFinish: true,
+      laborIncludedInUnit: true,
+    });
+    add('b_pint_int', 9, 'Massa corrida e pintura acrílica interna', 'm²', 165, 'pintura_interna', {
+      applyFinish: true,
+      laborIncludedInUnit: true,
+    });
+
+    // Etapa 10: Garagem Separada (pós-guindaste), Paver, Marcenaria & Paisagismo
+    const garExcM3 = round2(footings.garageFootings.reduce((a, b) => a + b.excavationM3, 0));
+    add('b_gar_escav', 10, 'Escavação das 6 sapatas da Garagem Separada', 'm³', garExcM3, 'escavacao_sapata', { enabled: opts.includeGarage, laborIncludedInUnit: true });
+    add('b_gar_cim', 10, 'Cimento CP II-32 (saco 50 kg · 6,4 sacos/m³) — 6 sapatas Garagem', 'un', round2(footings.totals.concreteGarageM3 * 6.4), 'cimento_cp2_saco50', { enabled: opts.includeGarage, laborRatio: 0.0 });
+    add('b_gar_conc', 10, 'Concreto fck 25 MPa feito em obra (betoneira: areia + brita + mão de obra, sem cimento)', 'm³', footings.totals.concreteGarageM3, 'concreto_fck25_sem_cimento', { enabled: opts.includeGarage, laborRatio: 0.3606 });
+    add('b_gar_aco', 10, 'Aço CA-50 armado (6 sapatas Garagem)', 'kg', footings.totals.rebarGarageKg, 'aco_ca50', { enabled: opts.includeGarage, laborRatio: 0.22 });
+    add('b_garagem', 10, 'Garagem separada (5,80 × 6,00 m · piso + pilares + cobertura)', 'm²', L.GARAGE.area, 'garagem_estrutura', {
+      enabled: opts.includeGarage,
+      laborIncludedInUnit: true,
+    });
+    add('b_paver', 10, 'Pavimentação em paver (acesso portão + passeio)', 'm²', opts.includeGarage ? 28 : 16, 'paver_acesso', {
+      laborIncludedInUnit: true,
+    });
+    add('b_marcenaria', 10, 'Marcenaria: Ilha central cozinha (pia/cooktop/coifa), porta ripada madeira, closet e escritório', 'vb', 1, 'marcenaria_basica', {
+      enabled: opts.includeFurniture,
+      applyFinish: true,
+      laborIncludedInUnit: true,
+    });
+    add('b_paisagismo', 10, 'Paisagismo, Passarela Direita, Cascata lateral d’água e LEDs', 'vb', 1, 'paisagismo_iluminacao', {
+      applyFinish: true,
+      laborIncludedInUnit: true,
+    });
+
+    // Agregar por etapa (1 a 10)
+    const byStage = {};
+    for (let s = 1; s <= 10; s++) {
+      byStage[s] = { stage: s, material: 0, labor: 0, total: 0, items: [] };
+    }
+    let totalMaterial = 0;
+    let totalLabor = 0;
+    let grandTotal = 0;
+
+    for (const it of items) {
+      byStage[it.stage].material = round2(byStage[it.stage].material + it.materialVal);
+      byStage[it.stage].labor = round2(byStage[it.stage].labor + it.laborVal);
+      byStage[it.stage].total = round2(byStage[it.stage].total + it.total);
+      byStage[it.stage].items.push(it);
+
+      totalMaterial = round2(totalMaterial + it.materialVal);
+      totalLabor = round2(totalLabor + it.laborVal);
+      grandTotal = round2(grandTotal + it.total);
+    }
+
+    const totalAreaForM2 = round2(layout.summary.coveredInternalArea + layout.summary.deckArea + (opts.includeGarage ? L.GARAGE.area : 0));
+
+    return {
+      options: opts,
+      items,
+      byStage,
+      totalMaterial,
+      totalLabor,
+      grandTotal,
+      costPerM2: totalAreaForM2 > 0 ? round2(grandTotal / totalAreaForM2) : 0,
+      areaBaseM2: totalAreaForM2,
+    };
+  }
+
+  function budgetToCsv(budget) {
+    const header = ['Etapa', 'Item', 'Unidade', 'Quantidade', 'Preco_Unitario_BRL', 'Material_BRL', 'Mao_Obra_BRL', 'Total_BRL'];
+    const lines = [header.join(';')];
+    for (const it of budget.items) {
+      lines.push([
+        it.stage,
+        `"${it.label.replace(/"/g, '""')}"`,
+        it.unit,
+        it.qty.toFixed(2).replace('.', ','),
+        it.unitPrice.toFixed(2).replace('.', ','),
+        it.materialVal.toFixed(2).replace('.', ','),
+        it.laborVal.toFixed(2).replace('.', ','),
+        it.total.toFixed(2).replace('.', ','),
+      ].join(';'));
+    }
+    lines.push(['TOTAL', '"Total Geral Estimado"', '', '', '', budget.totalMaterial.toFixed(2).replace('.', ','), budget.totalLabor.toFixed(2).replace('.', ','), budget.grandTotal.toFixed(2).replace('.', ',')].join(';'));
+    return lines.join('\n');
+  }
+
+  const api = {
+    DEFAULT_PRICES,
+    FINISH_MULTIPLIERS,
+    computeBudget,
+    budgetToCsv,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  } else {
+    root.CasaBudget = api;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
