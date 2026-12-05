@@ -1279,6 +1279,6 @@ import { Renderer3D } from './renderer3d.js?v=14';
   updateHistoryButtons();
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js?v=20').catch(() => {});
   }
 })();
