@@ -98,6 +98,9 @@
     loucas_metais_box: 11200.00,   // vb (2 banhos completos + WC separado)
     pintura_interna: 38.00,        // m² (massa corrida + tinta + M.O. · SINAPI 95622 com material R$ 17,47/m²)
     marcenaria_basica: 24500.00,   // vb (cozinha, closet, bancada dupla)
+    divisoria_vidro: 780.00,       // m² (divisória drywall 1,20 m + vidro 1,00 m do Escritório)
+    porta_aco_ti: 1450.00,         // un (porta de aço-carbono opaca da Sala de TI)
+    sala_ti_equip: 9800.00,        // vb (rack 19" + nobreak + switch PoE + split 9k da Sala de TI)
     paisagismo_iluminacao: 6800.00,// vb (grama R$ 12/m² + muda de árvore R$ 63,79–127,58/un + LEDs + cascata)
     mao_obra_percent: 0.32,        // fração estimada sobre serviços não-fornecidos instalados
   };
@@ -207,6 +210,11 @@
     // Etapa 8: Drywall Integral, Recepção Fechada, Hidráulica, Elétrica & Automação
     const wallSurfaceM2 = 174; // paredes internas + forro dos dois containers + sala + despensa + recepção
     add('b_drywall', 8, 'Isolamento lã de rocha + Drywall interno integral (containers + Recepção)', 'm²', wallSurfaceM2, 'isolamento_drywall', { laborIncludedInUnit: true });
+    // Divisória do Escritório em 2 gabinetes: drywall 1,20 m + vidro 1,00 m acima (1,44 m de largura)
+    add('b_divisoria', 8, 'Divisória do Escritório (drywall 1,20 m + vidro 1,00 m acima)', 'm²', 2.88, 'divisoria_vidro', { laborIncludedInUnit: true });
+    // Sala de TI / Home Lab: porta de aço opaca (única saída) + equipamentos de TI e climatização
+    add('b_porta_ti', 8, 'Porta de aço-carbono opaca da Sala de TI (saída única pro Pátio)', 'un', 1, 'porta_aco_ti', { laborIncludedInUnit: true });
+    add('b_sala_ti', 8, 'Sala de TI / Home Lab (rack 19", 4 servers, NAS, nobreak, switch PoE, split 9k)', 'vb', 1, 'sala_ti_equip', { laborIncludedInUnit: true });
     add('b_torre_agua', 8, 'Torre metálica (H=4,5m) + Caixa d’água 2.000 L + Barrilete Ø32mm', 'vb', 1, 'torre_caixa_agua', { laborIncludedInUnit: true });
     add('b_hidra', 8, 'Ramais água fria, espera Lavanderia fundão, esgoto, CG e Fossa Frontal', 'vb', 1, 'hidraulica_fossa', { laborIncludedInUnit: true });
     add('b_elet', 8, 'Elétrica NBR 5410: QDC 24 DIN, DPS/IDR e Equipotencialização', 'vb', 1, 'eletrica_qdc', { laborIncludedInUnit: true });
