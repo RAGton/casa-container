@@ -21,6 +21,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
       includeAutomation: true,
     },
     customPrices: {},
+    priceBaseVersion: (typeof CasaBudget !== 'undefined' && CasaBudget.PRICE_BASE ? CasaBudget.PRICE_BASE.version : 'base-1'),
     constructionStage: 10,
     layout: null,
     footings: null,
@@ -87,6 +88,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
     if (p.finishLevel) state.finishLevel = p.finishLevel;
     if (p.budgetOptions) Object.assign(state.budgetOptions, p.budgetOptions);
     if (p.customPrices) state.customPrices = p.customPrices;
+    migratePriceBase(p.priceBaseVersion);
     state.customFurniture = Boolean(p.customFurniture);
     if (Array.isArray(p.furniture) && state.customFurniture) state.furniture = p.furniture;
     state.stageStatus = p.stageStatus || {};
@@ -131,6 +133,22 @@ import { Renderer3D } from './renderer3d.js?v=14';
     return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
   }
 
+  // Descarta preços customizados salvos antes da última base regional (evita valor antigo na tela)
+  function migratePriceBase(savedVersion) {
+    const base = (typeof CasaBudget !== 'undefined' && CasaBudget.PRICE_BASE) || null;
+    if (!base) return false;
+    if (savedVersion === base.version) return false;
+    let changed = false;
+    for (const key of base.rebasedKeys) {
+      if (Object.prototype.hasOwnProperty.call(state.customPrices, key)) {
+        delete state.customPrices[key];
+        changed = true;
+      }
+    }
+    state.priceBaseVersion = base.version;
+    return changed;
+  }
+
   function loadPersisted() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -142,6 +160,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
       if (parsed.finishLevel && CasaBudget.FINISH_MULTIPLIERS[parsed.finishLevel]) state.finishLevel = parsed.finishLevel;
       if (parsed.budgetOptions) Object.assign(state.budgetOptions, parsed.budgetOptions);
       if (parsed.customPrices) state.customPrices = parsed.customPrices;
+      migratePriceBase(parsed.priceBaseVersion);
       if (parsed.constructionStage) state.constructionStage = Math.max(1, Math.min(10, parsed.constructionStage));
       if (parsed.layers) Object.assign(state.layers, parsed.layers);
       if (typeof parsed.nightMode === 'boolean') state.nightMode = parsed.nightMode;
@@ -171,6 +190,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
           finishLevel: state.finishLevel,
           budgetOptions: state.budgetOptions,
           customPrices: state.customPrices,
+          priceBaseVersion: state.priceBaseVersion,
           constructionStage: state.constructionStage,
           layers: state.layers,
           nightMode: state.nightMode,
