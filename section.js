@@ -778,6 +778,7 @@
             <h2>Estimativa de Custos &amp; Gestão Real da Obra (R$)</h2>
             <div class="budget-actions">
               <span class="tag">Base: Pontes e Lacerda/MT · set/2026 (SINAPI-MT + cotação local)</span>
+              <span class="tag tag-warn">Cenário alto: container 40ft HC até R$ 18.000/un (frete incluso)</span>
               <button id="btnResetPrices" class="mini-btn">Restaurar Preços Padrão</button>
               <button id="btnExportCsv" class="tool-btn">Exportar .CSV</button>
             </div>
