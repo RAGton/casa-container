@@ -277,6 +277,21 @@
       grandTotal = round2(grandTotal + it.total);
     }
 
+    // Decomposição da etapa (3 maiores itens) — evita confundir "item" com "total da etapa"
+    for (let s = 1; s <= 10; s++) {
+      const top = byStage[s].items
+        .slice()
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 3);
+      byStage[s].nota = top
+        .map((i) => {
+          const nome = i.label.replace(/\s*\(.*?\)\s*/g, ' ').trim();
+          const val = 'R$ ' + i.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          return nome.length > 40 ? nome.slice(0, 40) + '… ' + val : nome + ' ' + val;
+        })
+        .join('  ·  ');
+    }
+
     const totalAreaForM2 = round2(layout.summary.coveredInternalArea + layout.summary.deckArea + (opts.includeGarage ? L.GARAGE.area : 0));
 
     return {
