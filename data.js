@@ -51,6 +51,7 @@
     MIN_ROOM_RIGHT: {
       cozinha: 3.00,
       despensa: 1.10,
+      ti: 1.50,
       banheiro: 1.50,
       visitas: 3.00,
     },
@@ -62,8 +63,9 @@
     leftBanheiroLen: 2.80,
     leftClosetLen: 2.00,
     // Lado direito (de baixo para cima: Cozinha c/ Ilha -> Despensa -> Banheiro Social compacto -> Quarto de Visitas)
-    rightCozinhaLen: 4.30,
+    rightCozinhaLen: 3.50,
     rightDespensaLen: 1.55,
+    rightTiLen: 1.90,
     rightBanheiroLen: 1.80,
   };
 
@@ -95,18 +97,22 @@
     // Clamping direito garantindo mínimo para Quarto de Visitas
     let rC = Math.max(CONSTANTS.MIN_ROOM_RIGHT.cozinha, Number(cfg.rightCozinhaLen) || DEFAULT_CONFIG.rightCozinhaLen);
     let rD = Math.max(CONSTANTS.MIN_ROOM_RIGHT.despensa, Number(cfg.rightDespensaLen) || DEFAULT_CONFIG.rightDespensaLen);
+    let rT = Math.max(CONSTANTS.MIN_ROOM_RIGHT.ti, Number(cfg.rightTiLen) || DEFAULT_CONFIG.rightTiLen);
     let rB = Math.max(CONSTANTS.MIN_ROOM_RIGHT.banheiro, Number(cfg.rightBanheiroLen) || DEFAULT_CONFIG.rightBanheiroLen);
 
     const maxRightSum = L - CONSTANTS.MIN_ROOM_RIGHT.visitas;
-    if (rC + rD + rB > maxRightSum) {
-      const excess = rC + rD + rB - maxRightSum;
+    if (rC + rD + rT + rB > maxRightSum) {
+      let excess = rC + rD + rT + rB - maxRightSum;
       const takeC = Math.min(rC - CONSTANTS.MIN_ROOM_RIGHT.cozinha, excess);
       rC -= takeC;
-      const rem1 = excess - takeC;
-      const takeB = Math.min(rB - CONSTANTS.MIN_ROOM_RIGHT.banheiro, rem1);
-      rB -= takeB;
-      const rem2 = rem1 - takeB;
-      rD = Math.max(CONSTANTS.MIN_ROOM_RIGHT.despensa, rD - rem2);
+      excess -= takeC;
+      const takeD = Math.min(rD - CONSTANTS.MIN_ROOM_RIGHT.despensa, excess);
+      rD -= takeD;
+      excess -= takeD;
+      const takeT = Math.min(rT - CONSTANTS.MIN_ROOM_RIGHT.ti, excess);
+      rT -= takeT;
+      excess -= takeT;
+      rB = Math.max(CONSTANTS.MIN_ROOM_RIGHT.banheiro, rB - excess);
     }
 
     return {
@@ -115,6 +121,7 @@
       leftClosetLen: round2(lC),
       rightCozinhaLen: round2(rC),
       rightDespensaLen: round2(rD),
+      rightTiLen: round2(rT),
       rightBanheiroLen: round2(rB),
     };
   }
@@ -159,6 +166,8 @@
     const lBanhoY0 = round2(lBanhoY1 - lBanhoLen);
     const lEscY1 = lBanhoY0;
     const lEscY0 = 0;
+    const lEscMidY = round2((lEscY0 + lEscY1) / 2); // divisória dos 2 gabinetes
+    const lEscPartitionX1 = round2(leftInX1 - 0.90); // drywall+vidro até aqui (depois: passagem de 0,90 m pro pátio)
 
     // Subdivisão ergonômica do Banheiro Suíte (2 cabines amplas à esquerda + corredor 0,80 m + bancada 1,44 m à direita):
     const wetSplitX = round2(leftInX0 + 0.98); // 1.08
@@ -178,14 +187,17 @@
     // Cozinha -> Despensa -> Banheiro Social -> Quarto de Visitas
     const rCozinhaLen = cfg.rightCozinhaLen;
     const rDespensaLen = cfg.rightDespensaLen;
+    const rTiLen = cfg.rightTiLen;
     const rBanhoLen = cfg.rightBanheiroLen;
-    const rVisitasLen = round2(L - (rCozinhaLen + rDespensaLen + rBanhoLen));
+    const rVisitasLen = round2(L - (rCozinhaLen + rDespensaLen + rTiLen + rBanhoLen));
 
     const rCozY1 = L; // 12.19
     const rCozY0 = round2(rCozY1 - rCozinhaLen);
     const rDespY1 = rCozY0;
     const rDespY0 = round2(rDespY1 - rDespensaLen);
-    const rBanhoY1 = rDespY0;
+    const rTiY1 = rDespY0;
+    const rTiY0 = round2(rTiY1 - rTiLen);
+    const rBanhoY1 = rTiY0;
     const rBanhoY0 = round2(rBanhoY1 - rBanhoLen);
     const rVisitasY1 = rBanhoY0;
     const rVisitasY0 = 0;
@@ -490,6 +502,27 @@
         features: ['Box blindex, vaso e bancada', 'Acesso protegido pelo beiral coberto', 'Ventilação direta externa'],
       },
       {
+        id: 'sala_ti',
+        name: 'Sala de TI / Home Lab',
+        shortName: 'Sala de TI',
+        side: 'right',
+        floor: 'tile',
+        x0: rightX0,
+        y0: rTiY0,
+        x1: rightX1,
+        y1: rTiY1,
+        inX0: rightInX0,
+        inY0: round2(rTiY0 + IW / 2),
+        inX1: rightInX1,
+        inY1: round2(rTiY1 - IW / 2),
+        length: rTiLen,
+        width: W,
+        grossArea: round2(W * rTiLen),
+        netArea: round2(rightNetW * Math.max(0.1, rTiLen - IW)),
+        description: 'Sala de TI dedicated e FECHADA para o home lab: rack 19\" com servidores/NAS, bancada de trabalho, bancada de reparos, roteador PoE, nobreak dedicado e ar-condicionado para manter a temperatura baixa o ano todo. A sala tem UMA única porta de aço-carbono opaca abrindo direto para o Pátio Interno — sem janelas e sem comunicação interna com Banheiro ou Despensa.',
+        features: ['Rack 19" com ventilação e aterramento', 'Bancada de trabalho + bancada de reparos', 'Circuito C12 exclusivo (10 A) para rack e nobreak', 'Split 9.000 BTUs para controle térmico', 'Porta única de aço opaca pro Pátio (sala fechada, sem janelas)'],
+      },
+      {
         id: 'despensa',
         name: 'Despensa de Alimentos',
         shortName: 'Despensa',
@@ -677,6 +710,18 @@
         y: rCozY0,
         orientation: 'horizontal',
       },
+      // Porta ÚNICA da Sala de TI (Home Lab): aço-carbono opaca, abrindo direto para o Pátio Interno
+      // (sem porta interna p/ Banheiro ou Despensa, sem vidro e sem janela — sala fechada e climatizada)
+      {
+        id: 'd_ti_patio',
+        type: 'steel',
+        x: rightX0,
+        y0: round2(rTiY0 + 0.42),
+        y1: round2(rTiY0 + 1.62),
+        orientation: 'vertical',
+        swingDir: 'right-up',
+        label: 'Porta de Aço (Sala de TI)',
+      },
       // Porta Banheiro Visitas
       {
         id: 'd_banho_visitas',
@@ -721,12 +766,16 @@
       { x0: leftInX0, y0: lEscY1 - IW / 2, x1: leftInX1, y1: lEscY1 + IW / 2, role: 'partition', doorId: 'd_banho_escritorio' },
       { x0: leftInX0, y0: lClosetY0 - IW / 2, x1: leftInX1, y1: lClosetY0 + IW / 2, role: 'partition', doorId: 'd_closet_banho' },
       { x0: leftInX0, y0: lQuartoY0 - IW / 2, x1: leftInX1, y1: lQuartoY0 + IW / 2, role: 'partition', doorId: 'd_suite_closet' },
+      // Esquerda: divisória do Escritório em 2 Gabinetes (miolo em drywall 1,20 m + vidro 1,00 m acima)
+      { x0: leftInX0, y0: lEscMidY - 0.04, x1: lEscPartitionX1, y1: lEscMidY + 0.04, role: 'partition_glass_half' },
       // Esquerda: divisórias internas do Banho Suíte (Box walk-in + Cabine WC fechada à esquerda)
       { x0: leftInX0, y0: boxY1 - 0.03, x1: wetSplitX, y1: boxY1 + 0.03, role: 'wet_partition' },
       { x0: wetSplitX - 0.03, y0: wcY0, x1: wetSplitX + 0.03, y1: wcY1, role: 'wet_partition', doorId: 'd_wc_cabine' },
-      // Direita: divisórias transversais (Visitas | Banho | Despensa | Cozinha)
+      // Direita: divisórias transversais (Visitas | Banho | Sala de TI | Despensa | Cozinha)
+      // NOTA: a parede Banho|Despensa original foi substituida pela parede Banho|Sala de TI
       { x0: rightInX0, y0: rVisitasY1 - IW / 2, x1: rightInX1, y1: rVisitasY1 + IW / 2, role: 'partition' },
-      { x0: rightInX0, y0: rBanhoY1 - IW / 2, x1: rightInX1, y1: rBanhoY1 + IW / 2, role: 'partition' },
+      { x0: rightInX0, y0: rTiY0 - IW / 2, x1: rightInX1, y1: rTiY0 + IW / 2, role: 'partition' },
+      { x0: rightInX0, y0: rTiY1 - IW / 2, x1: rightInX1, y1: rTiY1 + IW / 2, role: 'partition' },
       { x0: rightInX0, y0: rCozY0 - IW / 2, x1: rightInX1, y1: rCozY0 + IW / 2, role: 'partition', doorId: 'd_coz_despensa' },
     ];
 
@@ -811,6 +860,7 @@
       ],
       lights: [
         { x: 1.22, y: lEscY0 + lEscritorioLen * 0.48, roomId: 'escritorio_duplo', r: 1.65 },
+        { x: 7.16, y: round2(rTiY0 + rTiLen * 0.50), roomId: 'sala_ti', r: 1.05 },
         { x: 1.22, y: lClosetY0 + lClosetLen * 0.50, roomId: 'closet', r: 1.15 },
         { x: 0.60, y: (boxY0 + boxY1) / 2, roomId: 'banheiro_suite', r: 0.90 },
         { x: 1.56, y: (lavY0 + lavY1) / 2, roomId: 'banheiro_suite', r: 1.25 },
@@ -838,6 +888,11 @@
         { x: 0.18, y: round2(lEscY1 - 0.45), roomId: 'escritorio_duplo', circuit: 'C4', height: 'baixa', heightM: 0.30, powerVA: 300, type: 'TUG', label: 'Nobreak / Impr.' },
         { x: 2.24, y: 1.10, roomId: 'escritorio_duplo', circuit: 'C4', height: 'baixa', heightM: 0.30, powerVA: 100, type: 'TUG', label: 'Apoio / Wi-Fi' },
         { x: 1.20, y: 0.16, roomId: 'escritorio_duplo', circuit: 'C9', height: 'alta', heightM: 2.20, powerVA: 1200, type: 'TUE', label: 'Split 12k BTU' },
+        // Sala de TI / Home Lab (circuito C12 exclusivo + split C10)
+        { x: 8.20, y: round2(rTiY0 + 0.28), roomId: 'sala_ti', circuit: 'C12', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Rack TI (PDU)' },
+        { x: 8.20, y: round2(rTiY0 + 0.78), roomId: 'sala_ti', circuit: 'C12', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Bancada TI / Osciloscópio' },
+        { x: 8.20, y: round2(rTiY0 + 1.28), roomId: 'sala_ti', circuit: 'C12', height: 'baixa', heightM: 0.30, powerVA: 100, type: 'TUG', label: 'Nobreak / Switch PoE' },
+        { x: 7.10, y: round2(rTiY0 + 0.16), roomId: 'sala_ti', circuit: 'C10', height: 'alta', heightM: 2.20, powerVA: 1000, type: 'TUE', label: 'Split 9k BTU TI' },
         // Banheiro Suíte (2 TUGs 600VA na bancada ampla direita + Chuveiro C7)
         { x: 2.26, y: round2(lavY0 + 0.25), roomId: 'banheiro_suite', circuit: 'C3', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Bancada Pia 1 (20A)' },
         { x: 2.26, y: round2(lavY1 - 0.25), roomId: 'banheiro_suite', circuit: 'C3', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Bancada Pia 2 (20A)' },
@@ -897,6 +952,7 @@
       wetSplitX,
       lEscY0,
       lEscY1,
+      lEscMidY,
       lEscritorioLen,
       lClosetY0,
       lClosetY1,
@@ -935,6 +991,9 @@
       rDespY0,
       rDespY1,
       rDespensaLen,
+      rTiY0,
+      rTiY1,
+      rTiLen,
       rCozY0,
       rCozY1,
       cozCounterY0,
@@ -1043,13 +1102,18 @@
       });
     };
 
-    // 1. ESCRITÓRIO DUPLO (Left top) - rot=90 orienta frente das cadeiras p/ esquerda (-X) de frente p/ bancada
-    const deskLen = round2(Math.min(3.05, Math.max(2.10, b.lEscritorioLen - 0.75)));
-    const deskY = round2(b.lEscY0 + 0.25);
-    add('f_esc_desk', 'double_desk', 'Bancada Dupla (2 Pessoas)', b.leftInX0 + 0.04, deskY, 0.65, deskLen, 0, 'escritorio_duplo', false);
-    add('f_esc_chair1', 'office_chair', 'Cadeira Escritório 1', b.leftInX0 + 0.84, deskY + deskLen * 0.25 - 0.26, 0.52, 0.52, 90, 'escritorio_duplo', false);
-    add('f_esc_chair2', 'office_chair', 'Cadeira Escritório 2', b.leftInX0 + 0.84, deskY + deskLen * 0.75 - 0.26, 0.52, 0.52, 90, 'escritorio_duplo', false);
-    add('f_esc_shelf', 'bookshelf', 'Estante / Arquivo', b.leftInX0 + 0.04, b.lEscY1 - 0.42, 1.14, 0.34, 0, 'escritorio_duplo', false);
+    // 1. ESCRITÓRIO DIVIDIDO EM 2 GABINETES (divisória drywall 1,20 m + vidro 1,00 m) - 1 mesa em L por gabinete
+    const lDeskW = 1.60;
+    const lDeskH = 1.20;
+    const escMidY = b.lEscMidY;
+    // Gabinete A (fundo do container, y menor)
+    add('f_esc_deskA', 'l_desk', 'Mesa em L — Gabinete A', b.leftInX0 + 0.06, round2(b.lEscY0 + 0.16), lDeskW, lDeskH, 0, 'escritorio_duplo', false);
+    add('f_esc_chairA', 'office_chair', 'Cadeira Gabinete A', round2(b.leftInX0 + 0.62), round2(b.lEscY0 + 0.98), 0.52, 0.52, 180, 'escritorio_duplo', false);
+    add('f_esc_shelfA', 'bookshelf', 'Estante / Arquivo A', b.leftInX0 + 0.04, round2(escMidY - 0.40), 1.14, 0.34, 0, 'escritorio_duplo', false);
+    // Gabinete B (junto à divisória e à porta do pátio)
+    add('f_esc_deskB', 'l_desk', 'Mesa em L — Gabinete B', b.leftInX0 + 0.06, round2(escMidY + 0.20), lDeskW, lDeskH, 0, 'escritorio_duplo', false);
+    add('f_esc_chairB', 'office_chair', 'Cadeira Gabinete B', round2(b.leftInX0 + 0.62), round2(escMidY + 1.02), 0.52, 0.52, 180, 'escritorio_duplo', false);
+    add('f_esc_shelfB', 'bookshelf', 'Estante / Arquivo B', b.leftInX0 + 0.04, round2(b.lEscY1 - 0.42), 1.14, 0.34, 0, 'escritorio_duplo', false);
 
     // 2. CLOSET (entre Quarto Suíte e Banheiro Suíte; corredor livre à direita em x=1.30..2.34)
     const closetArmLen = round2(Math.max(1.10, b.lClosetLen - 0.16));
@@ -1098,6 +1162,11 @@
     add('f_desp_shelf_r', 'pantry_shelf', 'Estante Mantimentos Dir.', b.rightInX1 - 0.48, b.rDespY0 + 0.11, 0.46, despShelfLen, 0, 'despensa', true);
     add('f_desp_shelf_l', 'pantry_shelf', 'Estante Mantimentos Esq.', b.rightInX0 + 0.04, b.rDespY0 + 0.11, 0.36, round2(Math.max(0.55, despShelfLen - 0.36)), 0, 'despensa', true);
 
+    // 6c. SALA DE TI / HOME LAB (rack 19" + bancada de trabalho + bancada de reparos)
+    add('f_ti_rack', 'server_rack', 'Rack de TI 19" (4 Servers + NAS)', b.rightInX0 + 0.06, round2(b.rTiY0 + 0.18), 0.62, 1.05, 0, 'sala_ti', true);
+    add('f_ti_bench', 'ti_bench', 'Bancada de Trabalho TI', b.rightInX0 + 0.06, round2(b.rTiY0 + 1.34), 0.58, round2(Math.max(0.50, b.rTiLen - 1.55)), 0, 'sala_ti', true);
+    add('f_ti_chair', 'office_chair', 'Cadeira TI', b.rightInX0 + 0.82, round2(b.rTiY0 + 1.52), 0.52, 0.52, 90, 'sala_ti', false);
+
     // 7. BANHEIRO SOCIAL / VISITAS COMPACTO (1,80 m — pia esq., vaso topo, box amplo à direita)
     add('f_bvis_vanity', 'vanity', 'Bancada / Pia', b.rightInX0 + 0.04, b.rBanhoY0 + 0.08, 0.44, 0.66, 0, 'banheiro_visitas', true);
     add('f_bvis_toilet', 'toilet', 'Vaso Sanitário', b.rightInX0 + 0.68, b.rBanhoY0 + 0.08, 0.42, 0.60, 0, 'banheiro_visitas', true);
@@ -1141,6 +1210,9 @@
     { kind: 'plant', label: 'Vaso de Planta', w: 0.44, h: 0.44 },
     { kind: 'puff', label: 'Pufe', w: 0.46, h: 0.46 },
     { kind: 'stool', label: 'Banqueta', w: 0.34, h: 0.34 },
+    { kind: 'l_desk', label: 'Mesa em L (Escritório)', w: 1.60, h: 1.20 },
+    { kind: 'server_rack', label: 'Rack de TI 19"', w: 0.62, h: 1.05 },
+    { kind: 'ti_bench', label: 'Bancada de TI', w: 0.58, h: 0.90 },
   ];
 
   // ================= DIMENSIONAMENTO DE SAPATAS =================
