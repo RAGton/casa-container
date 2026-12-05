@@ -1391,19 +1391,21 @@ export class Renderer3D {
     }
     this._addBox(parent, C.PATIO_W, 0.05, 0.07, hx + 4.19, yBack, zBackTop - 0.05, m);
 
-    // 5 Tesouras inclinadas longitudinais (Warren) cobrindo Sala + Varanda em movimento diagonal p/ frente
-    const trussXs = [hx + b.midX0 + 0.15, hx + 3.31, hx + 4.19, hx + 5.07, hx + b.midX1 - 0.15];
+    // 3 Tesouras inclinadas longitudinais (Warren) — versão leve para o vão de 3,50 m:
+    // menos treliças, mas com perfil mais alto (webH 0,45 m) para preservar a rigidez.
+    // Ajustar com o calculista (NBR 15253 + vento de MT) antes de executar.
+    const trussXs = [hx + b.midX0 + 0.18, hx + 4.19, hx + b.midX1 - 0.18];
     const slopeAtY = (y) => {
       const t = (y - yBack) / totalLen;
       return zBackTop + t * (zFrontTop - zBackTop);
     };
     const chordThick = 0.05;
-    const webH = 0.28;
+    const webH = 0.45;
     for (const tx of trussXs) {
       this._addSlopedSlab(parent, tx - 0.025, tx + 0.025, yBack - 0.08, yEave, zBackTop - chordThick, zFrontTop - chordThick, chordThick, m);
       this._addSlopedSlab(parent, tx - 0.025, tx + 0.025, yBack - 0.08, yEave, zBackTop - webH, zFrontTop - webH, chordThick, m);
       // Montantes e diagonais internos da treliça Warren
-      const nBays = 9;
+      const nBays = 7;
       for (let i = 0; i <= nBays; i++) {
         const yy = yBack + (i * totalLen) / nBays;
         const zTop = slopeAtY(yy);
@@ -1422,8 +1424,15 @@ export class Renderer3D {
       }
     }
 
-    // Terças metálicas transversais (Cartola) a cada ~0,90 m conectando as 5 treliças
-    const nPurlins = 8;
+    // Terças metálicas transversais (Cartola) a cada ~1,20 m conectando as 3 treliças
+    const nPurlins = 5;
+    // Registro da estrutura do steel frame (para conferência e painel técnico)
+    this.stats = Object.assign(this.stats || {}, {
+      tesourasSF: trussXs.length,
+      tercasSF: nPurlins,
+      alturaTreliça: webH,
+      vaoTransversalM: 3.50,
+    });
     for (let i = 0; i <= nPurlins; i++) {
       const py = yBack + (i * totalLen) / nPurlins;
       const pz = slopeAtY(py);
