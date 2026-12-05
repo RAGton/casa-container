@@ -13,7 +13,14 @@
  * Concreto fck 25 MPa em obra . R$ 757,80/m³ = cimento R$ 412,80 (6,4 sacos/m³)
  *                            + areia/brita/mão de obra R$ 345,09
  *                            ref. SINAPI MT 94965 (set/2026): R$ 697,09/m³ com cimento a R$ 55
- * Aço CA-50 armado ........... R$ 13,55/kg (Sinfra-MT 10/2026)
+ * Aço CA-50 armado ........... R$ 7,00/kg material (vergalhão 12,5mm 12m a R$ 75–86,50,
+ *                            11,56 kg) + R$ 6,55/kg de corte/dobra/colocação
+ *                            (Sinfra-MT 10/2026: R$ 13,55/kg) → total R$ 13,51/kg
+ * Muro de alvenaria ........... R$ 300/m² pronto (bloco 14x19x39 R$ 5,95/un, ~13 un/m²,
+ *                            + pilaretes + cinta + reboco; mercado R$ 160–420/m² em 2026)
+ * Pintura interna ............. R$ 38/m² (SINAPI 95622 com material R$ 17,47/m² + M.O. R$ 14–30)
+ * Esquadrias + vidro .......... R$ 900/m² (alumínio R$ 450–600/m² + temperado 6mm R$ 225,54/m²)
+ * Caixa d'água 2.000 L ........ R$ 1.055–1.364 (Fortlev 2.000L) + torre + barrilete + instalação
  */
 (function (root) {
   'use strict';
@@ -30,27 +37,32 @@
   const PRICE_BASE = {
     regiao: 'Pontes e Lacerda/MT',
     ref: 'set/2026',
-    version: 'mt-2026-09',
+    version: 'mt-2026-09b',
     rebasedKeys: [
       'container_40hc',
       'frete_munck',
       'cimento_cp2_saco50',
       'concreto_fck25_sem_cimento',
       'aco_ca50',
+      'muro_alvenaria',
+      'torre_caixa_agua',
+      'esquadrias_vidro',
+      'pisos_revest',
+      'pintura_interna',
     ],
   };
 
   // Preços unitários de referência editáveis pelo usuário (em R$)
   const DEFAULT_PRICES = {
     limpeza_terreno: 6.50,         // m²
-    muro_alvenaria: 285.00,        // m² (bloco + pilar + cinta + reboco)
+    muro_alvenaria: 300.00,        // m² pronto (bloco 14x19x39 + pilar + cinta + reboco) · mercado R$ 160–420/m²
     portao_correr: 6800.00,        // vb (4,40m + trilho + motor)
     escavacao_sapata: 85.00,       // m³
     cimento_cp2_saco50: 64.50,    // un (saco 50 kg · CP II-32 · faixa 59–70 em MT/2026)
     // Concreto fck 25 MPa feito em obra (betoneira): material SEM cimento (areia + brita + outros)
     // = SINAPI MT 94965 (R$ 605,63 de material − R$ 352,00 de cimento) · mão de obra à parte (R$ 91,46/m³)
     concreto_fck25_sem_cimento: 253.63, // m³ (material: areia + brita, SEM cimento)
-    aco_ca50: 13.55,               // kg armado (Sinfra-MT 10/2026: R$ 13,55/kg)
+    aco_ca50: 7.00,                // kg de material (vergalhão CA-50) · M.O. entra por labourRatio
     chapas_ancoragem: 240.00,      // un (chapa 200x200 + chumbadores)
     piso_painel_wall: 490.00,      // m² (vigas U150 + placas 40mm)
     piso_steel_deck: 610.00,       // m² (vigas W150 + MF50 + concreto)
@@ -67,14 +79,14 @@
     varanda_coberta: 740.00,       // m² (deck madeira + pilares + cobertura)
     pergola_madeira: 420.00,       // m²
     isolamento_drywall: 185.00,    // m² (lã de rocha + placas ST/RU)
-    torre_caixa_agua: 4800.00,     // vb (torre metálica 4,5m + caixa 2.000L + barrilete Ø32mm)
+    torre_caixa_agua: 4200.00,     // vb (torre metálica 4,5m + caixa 2.000L Fortlev ~R$ 1.200 + barrilete Ø32mm + instalação)
     hidraulica_fossa: 15800.00,    // vb (água fria, esgoto, CG + fossa/sumidouro)
     eletrica_qdc: 16200.00,        // vb (QDC 24 DIN, DPS/IDR, equipot. containers, fiação)
     automacao_residencial: 11800.00,// vb (Hub Zigbee/Matter, Wi-Fi 6, cenas, fechadura, 4 câmeras PoE)
-    esquadrias_vidro: 980.00,      // m² (portas/janelas alumínio + temperado)
-    pisos_revest: 165.00,          // m² (porcelanato/vinílico + argamassa)
+    esquadrias_vidro: 900.00,      // m² (portas/janelas alumínio R$ 450–600/m² + vidro temperado 6mm R$ 225,54/m² + instalação)
+    pisos_revest: 155.00,          // m² (vinílico click R$ 46,90–129,90 ou porcelanato autocolante R$ 103–159 + argamassa/M.O.)
     loucas_metais_box: 11200.00,   // vb (2 banhos completos + WC separado)
-    pintura_interna: 48.00,        // m²
+    pintura_interna: 38.00,        // m² (massa corrida + tinta + M.O. · SINAPI 95622 com material R$ 17,47/m²)
     marcenaria_basica: 24500.00,   // vb (cozinha, closet, bancada dupla)
     paisagismo_iluminacao: 6800.00,// vb (grama, árvore, luminárias LED)
     mao_obra_percent: 0.32,        // fração estimada sobre serviços não-fornecidos instalados
@@ -147,7 +159,7 @@
     add('b_escav1', 2, 'Escavação das 6 sapatas do Container 1 (Esquerdo)', 'm³', footings.totals.excavationPhase2M3, 'escavacao_sapata', { laborIncludedInUnit: true });
     add('b_cimento1', 2, 'Cimento CP II-32 (saco 50 kg · 6,4 sacos/m³) — 6 sapatas C1 + pilares', 'un', round2(footings.totals.concretePhase2M3 * 6.4), 'cimento_cp2_saco50', { laborRatio: 0.0 });
     add('b_concreto1', 2, 'Concreto fck 25 MPa feito em obra (betoneira: areia + brita + mão de obra, sem cimento)', 'm³', footings.totals.concretePhase2M3, 'concreto_fck25_sem_cimento', { laborRatio: 0.3606 });
-    add('b_aco1', 2, 'Aço CA-50 armado (6 sapatas C1)', 'kg', footings.totals.rebarPhase2Kg, 'aco_ca50', { laborRatio: 0.22 });
+    add('b_aco1', 2, 'Aço CA-50 armado (6 sapatas C1)', 'kg', footings.totals.rebarPhase2Kg, 'aco_ca50', { laborRatio: 0.93 });
     add('b_chapas1', 2, 'Chapas metálicas 200×200 mm + chumbadores (C1)', 'un', 6, 'chapas_ancoragem', { laborRatio: 0.15 });
 
     // Etapa 3: 1º Container (Esquerdo — Suíte & Escritório)
@@ -170,7 +182,7 @@
     add('b_escav2', 5, 'Escavação das +6 sapatas do Container 2 (Direito) + Varanda', 'm³', footings.totals.excavationPhase5M3, 'escavacao_sapata', { laborIncludedInUnit: true });
     add('b_cimento2', 5, 'Cimento CP II-32 (saco 50 kg · 6,4 sacos/m³) — +6 sapatas C2 + 4 Varanda', 'un', round2(footings.totals.concretePhase5M3 * 6.4), 'cimento_cp2_saco50', { laborRatio: 0.0 });
     add('b_concreto2', 5, 'Concreto fck 25 MPa feito em obra (betoneira: areia + brita + mão de obra, sem cimento)', 'm³', footings.totals.concretePhase5M3, 'concreto_fck25_sem_cimento', { laborRatio: 0.3606 });
-    add('b_aco2', 5, 'Aço CA-50 armado (+6 sapatas C2 + Varanda)', 'kg', footings.totals.rebarPhase5Kg, 'aco_ca50', { laborRatio: 0.22 });
+    add('b_aco2', 5, 'Aço CA-50 armado (+6 sapatas C2 + Varanda)', 'kg', footings.totals.rebarPhase5Kg, 'aco_ca50', { laborRatio: 0.93 });
     add('b_chapas2', 5, 'Chapas metálicas 200×200 mm + chumbadores (C2 + Varanda)', 'un', 10, 'chapas_ancoragem', { laborRatio: 0.15 });
 
     // Etapa 6: 2º Container (Direito — Cozinha & Visitas)
@@ -218,7 +230,7 @@
     add('b_gar_escav', 10, 'Escavação das 6 sapatas da Garagem Separada', 'm³', garExcM3, 'escavacao_sapata', { enabled: opts.includeGarage, laborIncludedInUnit: true });
     add('b_gar_cim', 10, 'Cimento CP II-32 (saco 50 kg · 6,4 sacos/m³) — 6 sapatas Garagem', 'un', round2(footings.totals.concreteGarageM3 * 6.4), 'cimento_cp2_saco50', { enabled: opts.includeGarage, laborRatio: 0.0 });
     add('b_gar_conc', 10, 'Concreto fck 25 MPa feito em obra (betoneira: areia + brita + mão de obra, sem cimento)', 'm³', footings.totals.concreteGarageM3, 'concreto_fck25_sem_cimento', { enabled: opts.includeGarage, laborRatio: 0.3606 });
-    add('b_gar_aco', 10, 'Aço CA-50 armado (6 sapatas Garagem)', 'kg', footings.totals.rebarGarageKg, 'aco_ca50', { enabled: opts.includeGarage, laborRatio: 0.22 });
+    add('b_gar_aco', 10, 'Aço CA-50 armado (6 sapatas Garagem)', 'kg', footings.totals.rebarGarageKg, 'aco_ca50', { enabled: opts.includeGarage, laborRatio: 0.93 });
     add('b_garagem', 10, 'Garagem separada (5,80 × 6,00 m · piso + pilares + cobertura)', 'm²', L.GARAGE.area, 'garagem_estrutura', {
       enabled: opts.includeGarage,
       laborIncludedInUnit: true,
