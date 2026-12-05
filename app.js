@@ -213,6 +213,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
     canvas3d: document.getElementById('canvas3d'),
     engineeringHost: document.getElementById('engineeringHost'),
     budgetHost: document.getElementById('budgetHost'),
+    comprasHost: document.getElementById('comprasHost'),
     kpiInternal: document.getElementById('kpiInternal'),
     kpiDeck: document.getElementById('kpiDeck'),
     kpiBudget: document.getElementById('kpiBudget'),
@@ -775,6 +776,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
     document.getElementById('view3d').classList.toggle('active', view === '3d');
     document.getElementById('viewSection').classList.toggle('active', view === 'section');
     document.getElementById('viewBudget').classList.toggle('active', view === 'budget');
+    document.getElementById('viewCompras').classList.toggle('active', view === 'compras');
 
     if (view !== '3d') {
       stopPlay();
@@ -785,6 +787,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
     if (view === '3d') r3d.setState(state);
     if (view === 'section') renderEngineeringTab();
     if (view === 'budget') renderBudgetTab();
+    if (view === 'compras') renderComprasTab();
   }
 
   function renderAll() {
@@ -809,6 +812,7 @@ import { Renderer3D } from './renderer3d.js?v=14';
     if (state.activeView === '3d') r3d.setState(state);
     if (state.activeView === 'section') renderEngineeringTab();
     if (state.activeView === 'budget') renderBudgetTab();
+    if (state.activeView === 'compras') renderComprasTab();
   }
 
   function bindEvents() {
@@ -1130,7 +1134,144 @@ import { Renderer3D } from './renderer3d.js?v=14';
     });
   }
 
+  // ===================== ABA COMPRAS (checklist em IndexedDB) =====================
+  const comprasEstado = {};
+
+  async function initComprasDb() {
+    try {
+      await CasaCompras.ComprasDB.init();
+      Object.assign(comprasEstado, CasaCompras.ComprasDB.memory);
+      if (state.activeView === 'compras') renderComprasTab();
+    } catch (_) {
+      /* segue sem persistência */
+    }
+  }
+
+  function comprasCtx() {
+    const ctx = {
+      layout: state.layout,
+      footings: state.footings,
+      budget: state.budget,
+      estado: comprasEstado,
+    };
+    try { ctx.elec = CasaData.computeElectricalTakeoff(state.layout); } catch (_) { ctx.elec = { totalTugs: 0, totalTues: 0, routes: [], shoppingList: [] }; }
+    try { ctx.plumb = CasaData.computePlumbingTakeoff(state.layout); } catch (_) { ctx.plumb = { segments: [], totalGuttersM: 0 }; }
+    return ctx;
+  }
+
+  const PRECO_CABO = {
+    'Cabo Flexível 1,5 mm² (750V)': 0.95,
+    'Cabo Flexível 2,5 mm² (750V)': 1.45,
+    'Cabo Flexível 4,0 mm² (750V)': 2.40,
+    'Cabo Flexível 6,0 mm² (750V)': 3.90,
+    'Cabo Flexível 16,0 mm² (750V)': 9.50,
+    'Cabo Rede UTP Cat6': 4.90,
+    'Eletroduto Corrugado Antichama Ø 25 mm': 4.20,
+    'Eletroduto PEAD Enterrado Ø 25–40 mm': 11.50,
+  };
+
+  function extrasCompras(ctx) {
+    const out = [];
+    for (const s of ctx.elec.shoppingList || []) {
+      const preco = PRECO_CABO[s.material];
+      if (!preco) continue;
+      const id = 'cab_' + s.material.replace(/[^a-z0-9]+/gi, '_').toLowerCase();
+      out.push({
+        id,
+        cat: 'cabos',
+        nome: s.material,
+        spec: 'Compra: ' + s.rolls100m + (s.material.indexOf('Eletroduto') >= 0 ? ' · rolo 50 m' : ' · rolo 100 m'),
+        un: 'm',
+        preco,
+        qty: s.meters,
+        obs: 'Metragem calculada pelo projeto (NBR 5410)',
+      });
+    }
+    return out;
+  }
+
+  function buildCategoriasCompras(ctx) {
+    const flat = CasaCompras.catalogoBase(ctx).concat(extrasCompras(ctx));
+    for (const it of flat) {
+      const st = ctx.estado[it.id];
+      if (!st) continue;
+      if (st.qtd !== undefined && st.qtd !== null && st.qtd !== '') it.qty = Number(st.qtd);
+      if (st.preco !== undefined && st.preco !== null && st.preco !== '') it.preco = Number(st.preco);
+      if (st.nota) it.obsSalvo = st.nota;
+    }
+    const cats = CasaCompras.CATEGORIAS.map((cat) => ({ cat, itens: flat.filter((i) => i.cat === cat.id) }));
+    return CasaCompras.resumoPorCategoria(cats, ctx);
+  }
+
+  async function comprasSalvar(id, patch) {
+    const rec = Object.assign({ id }, comprasEstado[id] || {}, patch);
+    comprasEstado[id] = rec;
+    try { await CasaCompras.ComprasDB.put(rec); } catch (_) {}
+    renderComprasTab();
+  }
+
+  function downloadBlob(filename, content, mime) {
+    const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  function renderComprasTab() {
+    if (!els.comprasHost || !state.layout || !state.footings) return;
+    const ctx = comprasCtx();
+    const categorias = buildCategoriasCompras(ctx);
+    ctx.categorias = categorias;
+    ctx.dbLabel = CasaCompras.ComprasDB.useFallback
+      ? 'Persistência: localStorage (IndexedDB indisponível)'
+      : 'Persistência: IndexedDB (casa-container-db)';
+    CasaCompras.renderComprasView(els.comprasHost, ctx, {
+      onStatus: (id, status, date) => comprasSalvar(id, { status, doneAt: date || '' }),
+      onField: (id, patch) => comprasSalvar(id, patch),
+      onExportCsv: () => {
+        const csv = CasaCompras.comprasToCsv(categorias);
+        downloadBlob('lista-de-compras-casa-container.csv', '\ufeff' + csv, 'text/csv;charset=utf-8');
+      },
+      onExportJson: () => {
+        const payload = { app: 'casa-container', versao: 1, exportado: new Date().toISOString(), itens: comprasEstado };
+        downloadBlob('checklist-compras-casa-container.json', JSON.stringify(payload, null, 2), 'application/json');
+      },
+      onImportJson: () => {
+        const inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = 'application/json,.json';
+        inp.addEventListener('change', async () => {
+          const file = inp.files && inp.files[0];
+          if (!file) return;
+          try {
+            const parsed = JSON.parse(await file.text());
+            const itens = parsed && parsed.itens ? parsed.itens : {};
+            for (const id of Object.keys(itens)) {
+              await comprasSalvar(id, itens[id]);
+            }
+            renderComprasTab();
+          } catch (_) {
+            alert('Arquivo de backup inválido.');
+          }
+        });
+        inp.click();
+      },
+      onReset: async () => {
+        if (!confirm('Limpar todo o checklist de compras? (quantidades e preços da base continuam)')) return;
+        Object.keys(comprasEstado).forEach((k) => delete comprasEstado[k]);
+        await CasaCompras.ComprasDB.clear();
+        renderComprasTab();
+      },
+    });
+  }
+
   loadPersisted();
+  initComprasDb();
   buildCatalog();
   bindEvents();
   updateSolarUi();

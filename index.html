@@ -7,7 +7,7 @@
   <title>Projeto Interativo — Casa Container 40ft HC + Terreno 50×10m</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=16" />
   <script type="importmap">
     {
       "imports": {
@@ -35,6 +35,7 @@
         <button class="tab-btn" data-view="3d" role="tab" aria-selected="false">Obra 3D</button>
         <button class="tab-btn" data-view="section" role="tab" aria-selected="false">Engenharia</button>
         <button class="tab-btn" data-view="budget" role="tab" aria-selected="false">Orçamento (R$)</button>
+        <button class="tab-btn" data-view="compras" role="tab" aria-selected="false">Compras (checklist)</button>
       </nav>
 
       <div class="toolbar-actions">
@@ -193,6 +194,11 @@
         <!-- Orçamento (R$) -->
         <div id="viewBudget" class="view-panel section-scroll">
           <div id="budgetHost"></div>
+        </div>
+
+        <!-- Compras (lista por tópico + checklist) -->
+        <div id="viewCompras" class="view-panel section-scroll">
+          <div id="comprasHost"></div>
         </div>
       </section>
 
@@ -355,11 +361,12 @@
     <div id="dossierContent" class="dossier-sheet"></div>
   </div>
 
-  <script src="data.js?v=15"></script>
-  <script src="budget.js?v=15"></script>
-  <script src="renderer2d.js?v=15"></script>
-  <script src="lot2d.js?v=15"></script>
-  <script src="section.js?v=15"></script>
-  <script type="module" src="app.js?v=15"></script>
+  <script src="data.js?v=16"></script>
+  <script src="budget.js?v=16"></script>
+  <script src="renderer2d.js?v=16"></script>
+  <script src="lot2d.js?v=16"></script>
+  <script src="section.js?v=16"></script>
+  <script src="compras.js?v=16"></script>
+  <script type="module" src="app.js?v=16"></script>
 </body>
 </html>

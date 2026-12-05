@@ -1431,3 +1431,29 @@ body.night-mode .viewport-area {
     background: #fff !important;
   }
 }
+
+/* ================= ABA COMPRAS ================= */
+.cmp-resumo { margin: 14px 0 18px; }
+.cmp-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.cmp-kpi { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.cmp-kpi span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+.cmp-kpi strong { font-size: 18px; color: var(--text); }
+.cmp-kpi strong.ok { color: var(--accent-green); }
+.cmp-kpi strong.warn { color: var(--accent-warm); }
+.cmp-progress { position: relative; height: 26px; border-radius: 999px; background: var(--bg-card); border: 1px solid var(--border); overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.cmp-progress-bar { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(52, 211, 153, .25); }
+.cmp-progress span { position: relative; font-size: 12px; color: var(--text-muted); }
+.cmp-card { margin-bottom: 16px; }
+.cmp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.cmp-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); padding: 8px; border-bottom: 1px solid var(--border); }
+.cmp-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.cmp-table tr.cmp-ok { background: rgba(52, 211, 153, .07); }
+.cmp-nome { font-weight: 600; color: var(--text); }
+.cmp-spec { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.cmp-table input.cmp-qty, .cmp-table input.cmp-preco { width: 84px; }
+.cmp-table input.cmp-pago { width: 96px; }
+.cmp-table input.cmp-obs { min-width: 150px; }
+.cmp-table select { min-width: 108px; }
+.cmp-table .cmp-check { width: 18px; height: 18px; accent-color: var(--accent-green); }
+
+.cmp-nota { font-size: 11.5px; color: var(--text-muted); margin: 10px 0 0; line-height: 1.5; }
