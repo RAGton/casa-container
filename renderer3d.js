@@ -25,6 +25,186 @@ function makeCanvasTex(size, drawFn, repX = 1, repY = 1, isColor = true) {
   return tex;
 }
 
+function makeCanvasCtx(size) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  return { canvas, ctx: canvas.getContext('2d') };
+}
+
+function hexToRgb(hex) {
+  let h = String(hex || '#ffffff').replace('#', '').trim();
+  if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+  const n = parseInt(h, 16);
+  if (isNaN(n)) return { r: 255, g: 255, b: 255 };
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function rgbCss(rgb, a) {
+  const r = Math.round(rgb.r), g = Math.round(rgb.g), b = Math.round(rgb.b);
+  return a === undefined ? 'rgb(' + r + ',' + g + ',' + b + ')' : 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
+}
+
+function mixRgb(base, target, t) {
+  return {
+    r: base.r + (target.r - base.r) * t,
+    g: base.g + (target.g - base.g) * t,
+    b: base.b + (target.b - base.b) * t,
+  };
+}
+
+const RGB_WHITE = { r: 255, g: 255, b: 255 };
+const RGB_BLACK = { r: 0, g: 0, b: 0 };
+const RGB_RUST = { r: 122, g: 68, b: 34 };
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Chapa de aco pintado com ondulacao trapezoidal real de container 40 HC
+function paintContainerSurface(ctx, size, rgb) {
+  const rnd = mulberry32(20260905);
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = rgbCss(rgb);
+  ctx.fillRect(0, 0, size, size);
+
+  const band = 32;
+  for (let x = 0; x < size; x += band) {
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.17));
+    ctx.fillRect(x, 0, 11, size);
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_WHITE, 0.20));
+    ctx.fillRect(x + 11, 0, 4, size);
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_WHITE, 0.07));
+    ctx.fillRect(x + 15, 0, 13, size);
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.10));
+    ctx.fillRect(x + 28, 0, 4, size);
+  }
+
+  ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.12));
+  ctx.fillRect(0, 0, size, 30);
+  ctx.fillRect(0, size - 32, size, 32);
+  ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_WHITE, 0.14));
+  ctx.fillRect(0, 30, size, 2);
+  ctx.fillRect(0, size - 34, size, 2);
+
+  const seams = [0.30, 0.63];
+  for (const f of seams) {
+    const y = Math.round(size * f);
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.22));
+    ctx.fillRect(0, y, size, 3);
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_WHITE, 0.12));
+    ctx.fillRect(0, y + 3, size, 1);
+    for (let i = 0; i < 26; i++) {
+      const x = Math.round(rnd() * size);
+      const h = 20 + Math.round(rnd() * 90);
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, rgbCss(mixRgb(rgb, RGB_RUST, 0.6), 0.34));
+      g.addColorStop(1, rgbCss(mixRgb(rgb, RGB_RUST, 0.6), 0));
+      ctx.fillStyle = g;
+      ctx.fillRect(x, y, 2 + Math.round(rnd() * 3), h);
+    }
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.30));
+    for (let x = 12; x < size; x += 34) ctx.fillRect(x, y - 4, 3, 3);
+  }
+
+  for (let i = 0; i < 42; i++) {
+    const x = Math.round(rnd() * size);
+    const y = Math.round(rnd() * size);
+    const r = 3 + Math.round(rnd() * 16);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, rgbCss(RGB_RUST, 0.34));
+    g.addColorStop(1, rgbCss(RGB_RUST, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const gd = ctx.createLinearGradient(0, size - 190, 0, size);
+  gd.addColorStop(0, rgbCss(mixRgb(rgb, RGB_BLACK, 0.45), 0));
+  gd.addColorStop(1, rgbCss(mixRgb(rgb, RGB_BLACK, 0.45), 0.40));
+  ctx.fillStyle = gd;
+  ctx.fillRect(0, size - 190, size, 190);
+
+  ctx.save();
+  ctx.globalAlpha = 0.42;
+  ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.4));
+  ctx.font = 'bold 26px monospace';
+  ctx.fillText("40' HC", 22, 74);
+  ctx.globalAlpha = 0.26;
+  ctx.font = '15px monospace';
+  ctx.fillText('CASA CONTAINER - PONTES E LACERDA', 22, 96);
+  ctx.restore();
+
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.round(rnd() * size);
+    const y = Math.round(rnd() * size);
+    ctx.fillStyle = rnd() > 0.5 ? rgbCss(RGB_WHITE, 0.05) : rgbCss(RGB_BLACK, 0.05);
+    ctx.fillRect(x, y, 1, 1);
+  }
+}
+
+function paintContainerBump(ctx, size) {
+  ctx.fillStyle = '#6a6a6a';
+  ctx.fillRect(0, 0, size, size);
+  const band = 32;
+  for (let x = 0; x < size; x += band) {
+    ctx.fillStyle = '#1c1c1c';
+    ctx.fillRect(x, 0, 11, size);
+    ctx.fillStyle = '#8f8f8f';
+    ctx.fillRect(x + 11, 0, 4, size);
+    ctx.fillStyle = '#e6e6e6';
+    ctx.fillRect(x + 15, 0, 13, size);
+    ctx.fillStyle = '#7a7a7a';
+    ctx.fillRect(x + 28, 0, 4, size);
+  }
+  ctx.fillStyle = '#b4b4b4';
+  ctx.fillRect(0, 0, size, 30);
+  ctx.fillRect(0, size - 32, size, 32);
+  for (const f of [0.30, 0.63]) {
+    const y = Math.round(size * f);
+    ctx.fillStyle = '#3a3a3a';
+    ctx.fillRect(0, y, size, 4);
+  }
+}
+
+function paintContainerRough(ctx, size) {
+  const rnd = mulberry32(77712);
+  ctx.fillStyle = '#8c8c8c';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 70; i++) {
+    const x = Math.round(rnd() * size);
+    const y = Math.round(rnd() * size);
+    const r = 4 + Math.round(rnd() * 26);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, 'rgba(225,225,225,0.55)');
+    g.addColorStop(1, 'rgba(225,225,225,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const gd = ctx.createLinearGradient(0, size - 160, 0, size);
+  gd.addColorStop(0, 'rgba(215,215,215,0)');
+  gd.addColorStop(1, 'rgba(215,215,215,0.75)');
+  ctx.fillStyle = gd;
+  ctx.fillRect(0, size - 160, size, 160);
+}
+
+const DEFAULT_PALETTE = {
+  container: '#cdc1a8',
+  telhado: '#e9ecef',
+  estrutura: '#1e242c',
+  gesso: '#f4f1ea',
+  paredeSF: '#e9e6df',
+  piso: '#e6e1d7',
+};
 export class Renderer3D {
   constructor(canvas, callbacks) {
     this.canvas = canvas;
@@ -54,6 +234,8 @@ export class Renderer3D {
     this._lastRayTs = 0;
     this.disposed = false;
     this.fallback2D = false;
+    this.palette = Object.assign({}, DEFAULT_PALETTE);
+    this._paletteRaf = 0;
 
     try {
       this._initThree();
@@ -161,70 +343,94 @@ export class Renderer3D {
     this.scene.fog = new THREE.FogExp2(night ? 0x09111f : 0xdde9f4, 0.0055);
   }
 
-  _initMaterials() {
-    // 1. Aço Corrugado Realista 40' HC (Cor + Bump Map de ondas trapezoidais)
-    const corrColor = makeCanvasTex(512, (ctx, s) => {
-      ctx.fillStyle = '#cdc1a8';
-      ctx.fillRect(0, 0, s, s);
-      for (let x = 0; x < s; x += 32) {
-        ctx.fillStyle = '#b3a68b';
-        ctx.fillRect(x, 0, 10, s);
-        ctx.fillStyle = '#e6ddca';
-        ctx.fillRect(x + 10, 0, 4, s);
-        ctx.fillStyle = '#d4c9b2';
-        ctx.fillRect(x + 14, 0, 14, s);
-        ctx.fillStyle = '#bcae93';
-        ctx.fillRect(x + 28, 0, 4, s);
-      }
-      ctx.fillStyle = '#a89b80';
-      ctx.fillRect(0, 0, s, 26);
-      ctx.fillRect(0, s - 28, s, 28);
-      ctx.fillStyle = 'rgba(74, 66, 52, 0.55)';
-      ctx.font = 'bold 20px monospace';
-      ctx.fillText("40' HC", 20, 60);
-    });
+  // Aplica paleta de cores em tempo real (container, telha, estrutura, gesso, parede SF e piso)
+  setPalette(patch) {
+    if (!patch || this.fallback2D) return;
+    const p = this.palette;
+    for (const k of Object.keys(patch)) {
+      if (patch[k] !== undefined && patch[k] !== null) p[k] = patch[k];
+    }
+    this._applyPalette();
+  }
 
-    const corrBump = makeCanvasTex(512, (ctx, s) => {
-      ctx.fillStyle = '#606060';
-      ctx.fillRect(0, 0, s, s);
-      for (let x = 0; x < s; x += 32) {
-        ctx.fillStyle = '#1a1a1a';
-        ctx.fillRect(x, 0, 10, s);
-        ctx.fillStyle = '#999999';
-        ctx.fillRect(x + 10, 0, 4, s);
-        ctx.fillStyle = '#e5e5e5';
-        ctx.fillRect(x + 14, 0, 14, s);
-        ctx.fillStyle = '#888888';
-        ctx.fillRect(x + 28, 0, 4, s);
-      }
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, s, 24);
-      ctx.fillRect(0, s - 26, s, 26);
-    }, 1, 1, false);
+  _applyPalette() {
+    const p = this.palette;
+    const m = this.mats;
+    if (!m) return;
+    // Container: repinta a chapa com a nova cor mantendo soldas, ferrugem e sujeira
+    if (this._contCtx && this._contTex) {
+      paintContainerSurface(this._contCtx.ctx, this._contCtx.canvas.width, hexToRgb(p.container));
+      this._contTex.needsUpdate = true;
+    }
+    if (m.container) m.container.color.set(p.container);
+    if (m.roofMetal) m.roofMetal.color.set(p.telhado);
+    if (m.roofRib) m.roofRib.color.set(p.telhado);
+    if (m.steelDark) m.steelDark.color.set(p.estrutura);
+    if (m.steelFrame) m.steelFrame.color.set(p.estrutura);
+    if (m.drywall) m.drywall.color.set(p.gesso);
+    if (m.drywallInt) m.drywallInt.color.set(p.gesso);
+    if (m.steelFrameWall) m.steelFrameWall.color.set(p.paredeSF);
+    if (m.tileFloor) m.tileFloor.color.set(p.piso);
+    if (m.steelFloor) m.steelFloor.color.set(p.piso);
+  }
+
+  _initMaterials() {
+    // 1. Aço Corrugado Realista 40' HC (cor dinâmica + bump + roughness)
+    const contSize = 1024;
+    this._contCtx = makeCanvasCtx(contSize);
+    this._contBumpCtx = makeCanvasCtx(contSize);
+    this._contRoughCtx = makeCanvasCtx(contSize);
+    paintContainerSurface(this._contCtx.ctx, contSize, hexToRgb(this.palette.container));
+    paintContainerBump(this._contBumpCtx.ctx, contSize);
+    paintContainerRough(this._contRoughCtx.ctx, contSize);
+    const corrColor = new THREE.CanvasTexture(this._contCtx.canvas);
+    corrColor.wrapS = THREE.RepeatWrapping;
+    corrColor.wrapT = THREE.RepeatWrapping;
+    corrColor.colorSpace = THREE.SRGBColorSpace;
+    corrColor.anisotropy = 8;
+    const corrBump = new THREE.CanvasTexture(this._contBumpCtx.canvas);
+    corrBump.wrapS = THREE.RepeatWrapping;
+    corrBump.wrapT = THREE.RepeatWrapping;
+    corrBump.anisotropy = 4;
+    const corrRough = new THREE.CanvasTexture(this._contRoughCtx.canvas);
+    corrRough.wrapS = THREE.RepeatWrapping;
+    corrRough.wrapT = THREE.RepeatWrapping;
+    this._contTex = corrColor;
+    this._contSize = contSize;
 
     this.mats = {
       container: new THREE.MeshStandardMaterial({
         map: corrColor,
         bumpMap: corrBump,
-        bumpScale: 0.055,
-        metalness: 0.54,
-        roughness: 0.42,
+        bumpScale: 0.035,
+        roughnessMap: corrRough,
+        metalness: 0.42,
+        roughness: 1.0,
       }),
       steelDark: new THREE.MeshStandardMaterial({ color: 0x1e242c, metalness: 0.72, roughness: 0.34 }),
       steelFrame: new THREE.MeshStandardMaterial({ color: 0x2c3440, metalness: 0.65, roughness: 0.38 }),
+      steelDoor: new THREE.MeshStandardMaterial({ color: 0x3d4a57, metalness: 0.62, roughness: 0.42 }),
+      roofRib: new THREE.MeshStandardMaterial({
+        color: 0xe9ecef,
+        metalness: 0.34,
+        roughness: 0.42,
+      }),
       roofMetal: new THREE.MeshStandardMaterial({
         map: makeCanvasTex(256, (ctx, s) => {
-          ctx.fillStyle = '#3e4754';
+          ctx.fillStyle = '#f2f4f6';
           ctx.fillRect(0, 0, s, s);
           for (let x = 0; x < s; x += 32) {
-            ctx.fillStyle = '#262d36';
+            ctx.fillStyle = '#dfe3e7';
             ctx.fillRect(x, 0, 6, s);
-            ctx.fillStyle = '#586374';
+            ctx.fillStyle = '#ffffff';
             ctx.fillRect(x + 6, 0, 4, s);
+            ctx.fillStyle = '#e8ebee';
+            ctx.fillRect(x + 24, 0, 8, s);
           }
         }, 4, 4),
-        metalness: 0.58,
-        roughness: 0.36,
+        color: 0xe9ecef,
+        metalness: 0.34,
+        roughness: 0.42,
       }),
       woodDeck: new THREE.MeshStandardMaterial({
         map: makeCanvasTex(512, (ctx, s) => {
@@ -425,6 +631,8 @@ export class Renderer3D {
       metalness: 0.10,
       side: THREE.DoubleSide,
     });
+
+    this._applyPalette();
   }
 
   // Geometria arredondada para almofadas, colchões, tampos e estofados (zero visual quadrado)
@@ -773,6 +981,51 @@ export class Renderer3D {
     return mesh;
   }
 
+  // Telha sanduíche trapezoidal REAL: base + nervuras trapezoidais extrudadas no sentido da inclinação
+  _addRibbedRoof(parent, x0, x1, y0, y1, zBack, zFront, thick, mat, ribMat) {
+    const w = x1 - x0;
+    const len = y1 - y0;
+    const dz = zFront - zBack;
+    const slopeLen = Math.hypot(len, dz);
+    const angle = Math.atan2(dz, len);
+
+    const grp = new THREE.Group();
+    const p = this._pt((x0 + x1) / 2, (y0 + y1) / 2, (zBack + zFront) / 2 + thick / 2);
+    grp.position.set(p[0], p[1], p[2]);
+    grp.rotation.x = -angle;
+    parent.add(grp);
+
+    // Plancha de base
+    const base = new THREE.Mesh(new THREE.BoxGeometry(w, thick, slopeLen), mat);
+    base.castShadow = true;
+    base.receiveShadow = true;
+    grp.add(base);
+
+    // Perfil trapezoidal da nervura (base larga, topo estreito) extrudado no eixo da inclinação
+    const ribBot = 0.078;
+    const ribTop = 0.046;
+    const ribH = 0.020;
+    const pitch = 0.118;
+    const n = Math.max(1, Math.floor(w / pitch));
+    const step = w / n;
+    const shape = new THREE.Shape();
+    shape.moveTo(-ribBot / 2, 0);
+    shape.lineTo(ribBot / 2, 0);
+    shape.lineTo(ribTop / 2, ribH);
+    shape.lineTo(-ribTop / 2, ribH);
+    shape.closePath();
+    const ribGeo = new THREE.ExtrudeGeometry(shape, { depth: slopeLen, bevelEnabled: false });
+    ribGeo.translate(0, 0, -slopeLen / 2);
+    for (let i = 0; i < n; i++) {
+      const rib = new THREE.Mesh(ribGeo, ribMat || mat);
+      rib.position.set(-w / 2 + step * (i + 0.5), thick / 2, 0);
+      rib.castShadow = true;
+      rib.receiveShadow = true;
+      grp.add(rib);
+    }
+    return grp;
+  }
+
   // Parede trapezoidal ao longo do eixo Y (fechamento lateral do telhado alto inclinado)
   _addTrapezoidWallY(parent, xPos, yBack, yFront, zBot, zTopBack, zTopFront, thick, mat, cast = true) {
     const len = yFront - yBack;
@@ -1024,6 +1277,28 @@ export class Renderer3D {
       this._addWallWithOpenings(g, 'x', hy + 12.14, hx + 5.94, hx + 8.38, elev, wallTop, 0.10, rightFrontOps, this.mats.container, hasGlass);
       rightOps = { rightInOps, rightOutOps, rightBackOps, rightFrontOps };
 
+      // Porta de AÇO opaca da Sala de TI (única porta da sala, abrindo direto pro Pátio Interno)
+      const steelDoor = this.layout.doors.find((d) => d.type === 'steel' && Math.abs(d.x - b.rightX0) < 0.05);
+      if (steelDoor) {
+        const dw = steelDoor.y1 - steelDoor.y0;
+        const dh = 2.15;
+        const midY = hy + (steelDoor.y0 + steelDoor.y1) / 2;
+        const leafX = hx + b.rightX0 + 0.05;
+        // Folha de aço (chapa) fechando todo o vão — sem vidro
+        this._addBox(g, 0.16, dh, dw - 0.03, leafX, midY, elev, this.mats.steelDoor);
+        // Nervuras horizontais da chapa
+        for (let k = 1; k <= 3; k++) {
+          this._addBox(g, 0.175, 0.03, dw - 0.09, leafX, midY, elev + (dh / 4) * k, this.mats.steelDark);
+        }
+        // Kickplate (chapa de proteção contra arranhões) + maçaneta + 2 dobradiças
+        this._addBox(g, 0.175, 0.28, dw - 0.05, leafX, midY, elev + 0.02, this.mats.steelDark);
+        this._addBox(g, 0.21, 0.05, 0.05, leafX, midY + dw / 2 - 0.16, elev + 1.05, this.mats.chrome);
+        for (const hyy of [-dw / 2 + 0.10, dw / 2 - 0.10]) {
+          this._addBox(g, 0.19, 0.11, 0.05, leafX, midY + hyy, elev + 0.30, this.mats.steelDark);
+          this._addBox(g, 0.19, 0.11, 0.05, leafX, midY + hyy, elev + dh - 0.30, this.mats.steelDark);
+        }
+      }
+
       for (const cx of [hx + 6.00, hx + 8.32]) {
         for (const cy of [hy + 0.06, hy + 12.13]) {
           this._addBox(g, 0.14, wallTop - elev + 0.04, 0.14, cx, cy, elev - 0.02, this.mats.steelDark);
@@ -1084,18 +1359,18 @@ export class Renderer3D {
       }
 
       if (!this.cutaway) {
-        this._addSlopedSlab(g, hx + b.midX0 - 0.05, hx + b.midX1 + 0.05, hy + b.steelY0 - 0.15, hy + b.deckY1 + 0.38, 4.55, 3.15, 0.09, this.mats.roofMetal);
+        this._addRibbedRoof(g, hx + b.midX0 - 0.05, hx + b.midX1 + 0.05, hy + b.steelY0 - 0.15, hy + b.deckY1 + 0.38, 4.55, 3.15, 0.09, this.mats.roofMetal, this.mats.roofRib);
         this._addSlopedSlab(g, hx + b.midX0, hx + b.midX1, hy + b.steelY0 - 0.10, hy + b.deckY1 + 0.32, 4.46, 3.06, 0.04, this.mats.woodSoffit);
         if (hasGlass) {
           this._addBox(g, C.PATIO_W, 1.05, 0.05, hx + 4.19, hy + b.steelY0, contTop, this.mats.glass, false, false);
         }
 
-        this._addSlopedSlab(g, hx - 0.15, hx + 2.52, hy - 0.15, hy + 12.22, 3.82, 3.60, 0.07, this.mats.roofMetal);
-        this._addSlopedSlab(g, hx + 5.86, hx + 8.53, hy - 0.15, hy + 12.22, 3.82, 3.60, 0.07, this.mats.roofMetal);
+        this._addRibbedRoof(g, hx - 0.15, hx + 2.52, hy - 0.15, hy + 12.22, 3.82, 3.60, 0.07, this.mats.roofMetal, this.mats.roofRib);
+        this._addRibbedRoof(g, hx + 5.86, hx + 8.53, hy - 0.15, hy + 12.22, 3.82, 3.60, 0.07, this.mats.roofMetal, this.mats.roofRib);
 
-        this._addSlopedSlab(g, hx - 0.15, hx + b.midX0 - 0.02, hy + b.deckY0, hy + b.deckY1 + 0.36, 3.55, 2.98, 0.08, this.mats.roofMetal);
+        this._addRibbedRoof(g, hx - 0.15, hx + b.midX0 - 0.02, hy + b.deckY0, hy + b.deckY1 + 0.36, 3.55, 2.98, 0.08, this.mats.roofMetal, this.mats.roofRib);
         this._addSlopedSlab(g, hx - 0.10, hx + b.midX0 - 0.04, hy + b.deckY0, hy + b.deckY1 + 0.30, 3.48, 2.91, 0.03, this.mats.woodSoffit);
-        this._addSlopedSlab(g, hx + b.midX1 + 0.02, hx + C.TOTAL_W + 0.15, hy + b.deckY0, hy + b.deckY1 + 0.36, 3.55, 2.98, 0.08, this.mats.roofMetal);
+        this._addRibbedRoof(g, hx + b.midX1 + 0.02, hx + C.TOTAL_W + 0.15, hy + b.deckY0, hy + b.deckY1 + 0.36, 3.55, 2.98, 0.08, this.mats.roofMetal, this.mats.roofRib);
         this._addSlopedSlab(g, hx + b.midX1 + 0.04, hx + C.TOTAL_W + 0.10, hy + b.deckY0, hy + b.deckY1 + 0.30, 3.48, 2.91, 0.03, this.mats.woodSoffit);
 
         this._addBox(g, 0.85, 0.05, 4.80, hx + b.rightX0 - 0.42, hy + 5.60, contTop - 0.18, this.mats.roofMetal);
@@ -1114,6 +1389,22 @@ export class Renderer3D {
         const wX = w.x1 - w.x0;
         const wY = w.y1 - w.y0;
         const door = w.doorId ? this.layout.doors.find((d) => d.id === w.doorId) : null;
+        if (w.role === 'partition_glass_half') {
+          // Divisória do Escritório: drywall 1,20 m (espessura 0,08 m) + vidro 1,00 m acima
+          const dwH = 1.20;
+          const glH = 1.00;
+          const cxw = hx + (w.x0 + w.x1) / 2;
+          const cyw = hy + (w.y0 + w.y1) / 2;
+          // Base de drywall (1,20 m)
+          this._addBox(g, wX, dwH, wY, cxw, cyw, elev, this.mats.drywall);
+          // Painel de vidro acima (1,00 m) com perfis de aço no topo, base e pontas
+          this._addBox(g, wX - 0.06, glH, 0.016, cxw, cyw, elev + dwH, this.mats.glass, false, false);
+          this._addBox(g, wX, 0.05, wY, cxw, cyw, elev + dwH, this.mats.steelDark);
+          this._addBox(g, wX, 0.05, wY, cxw, cyw, elev + dwH + glH - 0.05, this.mats.steelDark);
+          this._addBox(g, 0.05, glH, wY, cxw - wX / 2 + 0.025, cyw, elev + dwH, this.mats.steelDark);
+          this._addBox(g, 0.05, glH, wY, cxw + wX / 2 - 0.025, cyw, elev + dwH, this.mats.steelDark);
+          continue;
+        }
         if (door && wX > wY) {
           this._addWallWithOpenings(g, 'x', hy + (w.y0 + w.y1) / 2, hx + w.x0, hx + w.x1, elev, intTop, wY, [{ s: hx + door.x0, e: hx + door.x1, z0: 0, z1: 2.10, glass: false }], this.mats.drywall, false);
         } else if (door && wY >= wX) {
@@ -1286,7 +1577,7 @@ export class Renderer3D {
         }
       }
       if (!this.cutaway) {
-        this._addSlopedSlab(g, G.x0 - 0.15, G.x1 + 0.15, G.y0 - 0.15, G.y1 + 0.15, G.h + 0.16, G.h - 0.28, 0.08, this.mats.roofMetal);
+        this._addRibbedRoof(g, G.x0 - 0.15, G.x1 + 0.15, G.y0 - 0.15, G.y1 + 0.15, G.h + 0.16, G.h - 0.28, 0.08, this.mats.roofMetal, this.mats.roofRib);
       }
       this._addBox(g, L.GATE.width, 0.03, L.L - wt - G.y1, (L.GATE.x0 + L.GATE.x1) / 2, (G.y1 + L.L - wt) / 2, 0.006, this.mats.paver, false, true);
       const pathLen = L.L - wt - (hy + b.deckY1);
@@ -1910,6 +2201,121 @@ export class Renderer3D {
           frond.castShadow = true;
           grp.add(frond);
         }
+        break;
+      }
+
+      case 'l_desk': {
+        // Mesa em L: 2 tampos (principal 1,60×0,60 + retorno 0,60×0,60) + pernas + gaveteiro + monitor + teclado
+        const armW = 0.60;
+        const armD = 0.60;
+        const topH = 0.74;
+        // Tampo principal (faixa ao longo de X na parte de trás)
+        addPart(this._roundedBoxGeo(w, 0.045, armD, 0.02, 0.008), this.mats.woodLight, 0, topH, -h / 2 + armD / 2);
+        // Tampo de retorno (faixa ao longo de Y na lateral esquerda)
+        addPart(this._roundedBoxGeo(armW, 0.045, h - armD, 0.02, 0.008), this.mats.woodLight, -w / 2 + armW / 2, topH, armD / 2 + (h - armD) / 2);
+        // Saia de Continuous (perfil desteel sob o tampo)
+        addPart(new THREE.BoxGeometry(w - 0.06, 0.05, 0.03), this.mats.steelDark, 0, topH - 0.05, -h / 2 + armD - 0.015);
+        addPart(new THREE.BoxGeometry(0.03, 0.05, h - armD - 0.06), this.mats.steelDark, -w / 2 + armW - 0.015, topH - 0.05, armD / 2 + (h - armD) / 2);
+        // Gaveteiro de 3 gavetas sob o tampo principal
+        addPart(this._roundedBoxGeo(0.42, 0.58, 0.55, 0.015, 0.006), this.mats.woodWarm, w / 2 - 0.30, 0.42, -h / 2 + armD / 2);
+        for (let dIdx = 0; dIdx < 3; dIdx++) {
+          addPart(new THREE.BoxGeometry(0.014, 0.02, 0.16), this.mats.chrome, w / 2 - 0.09, 0.22 + dIdx * 0.19, -h / 2 + armD / 2);
+        }
+        // Pernas em A dos dois tampos
+        for (const px of [-w / 2 + 0.08, w / 2 - 0.08]) {
+          addPart(new THREE.CylinderGeometry(0.024, 0.016, topH - 0.03, 10), this.mats.steelDark, px, (topH - 0.03) / 2, -h / 2 + 0.08);
+          addPart(new THREE.CylinderGeometry(0.024, 0.016, topH - 0.03, 10), this.mats.steelDark, px, (topH - 0.03) / 2, -h / 2 + armD - 0.08);
+        }
+        for (const pz of [armD + 0.06, h / 2 - 0.08]) {
+          addPart(new THREE.CylinderGeometry(0.024, 0.016, topH - 0.03, 10), this.mats.steelDark, -w / 2 + 0.08, (topH - 0.03) / 2, pz);
+        }
+        // Monitor + pé + teclado (na diagonal do L)
+        addPart(new THREE.BoxGeometry(0.035, 0.22, 0.22), this.mats.steelDark, 0.02, topH + 0.13, -h / 2 + 0.30);
+        addPart(this._roundedBoxGeo(0.58, 0.34, 0.035, 0.015, 0.006), this.mats.steelDark, 0.02, topH + 0.36, -h / 2 + 0.24, -0.10, 0, 0);
+        addPart(this._roundedBoxGeo(0.53, 0.30, 0.012, 0.01, 0.004), new THREE.MeshStandardMaterial({ color: 0x1b2836, roughness: 0.25, metalness: 0.2 }), 0.02, topH + 0.36, -h / 2 + 0.223, -0.10, 0, 0);
+        addPart(this._roundedBoxGeo(0.40, 0.015, 0.14, 0.006, 0.003), this.mats.steelDark, 0.02, topH + 0.032, -h / 2 + 0.52);
+        break;
+      }
+
+      case 'server_rack': {
+        // Rack 19\" de 42U: 4 postes + 4 servers + NAS + patch panel + PDU + LEDs acesos
+        const rackH = 2.02;
+        const postT = 0.05;
+        const rackMat = this.mats.steelDark;
+        // 4 postes verticais
+        for (const px of [-w / 2 + postT / 2, w / 2 - postT / 2]) {
+          for (const pz of [-h / 2 + postT / 2, h / 2 - postT / 2]) {
+            addPart(new THREE.BoxGeometry(postT, rackH, postT), rackMat, px, rackH / 2, pz);
+          }
+        }
+        // Laterais em chapa perfurada
+        addPart(new THREE.BoxGeometry(0.012, rackH - 0.12, h - 0.12), rackMat, -w / 2 + 0.006, rackH / 2, 0);
+        addPart(new THREE.BoxGeometry(0.012, rackH - 0.12, h - 0.12), rackMat, w / 2 - 0.006, rackH / 2, 0);
+        // Teto e base
+        addPart(new THREE.BoxGeometry(w, 0.03, h), rackMat, 0, rackH - 0.015, 0);
+        addPart(new THREE.BoxGeometry(w, 0.03, h), rackMat, 0, 0.015, 0);
+        // 4 servers 2U + 1 NAS 4U + patch panel
+        const units = [
+          { y: 0.30, ht: 0.09 },
+          { y: 0.46, ht: 0.09 },
+          { y: 0.62, ht: 0.09 },
+          { y: 0.86, ht: 0.18 },
+          { y: 1.10, ht: 0.09 },
+        ];
+        for (const u of units) {
+          addPart(new THREE.BoxGeometry(w - 0.06, u.ht, h - 0.10), new THREE.MeshStandardMaterial({ color: 0x2f3a45, roughness: 0.42, metalness: 0.5 }), 0, u.y, 0);
+          addPart(new THREE.BoxGeometry(0.012, u.ht - 0.02, h - 0.14), new THREE.MeshStandardMaterial({ color: 0x121a22, roughness: 0.6 }), w / 2 - 0.03, u.y, 0);
+          for (let li = 0; li < 3; li++) {
+            const led = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), new THREE.MeshStandardMaterial({ color: li === 0 ? 0x22c55e : 0x38bdf8, emissive: li === 0 ? 0x22c55e : 0x38bdf8, emissiveIntensity: 1.8 }));
+            led.position.set(w / 2 - 0.02, u.y + u.ht / 2 - 0.03, -h / 2 + 0.12 + li * 0.05);
+            grp.add(led);
+          }
+        }
+        // Patch panel com 12 portas
+        addPart(new THREE.BoxGeometry(w - 0.06, 0.045, h - 0.12), new THREE.MeshStandardMaterial({ color: 0x1a222b, roughness: 0.55 }), 0, 1.30, 0);
+        for (let pi = 0; pi < 12; pi++) {
+          addPart(new THREE.BoxGeometry(0.008, 0.018, 0.014), new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 }), w / 2 - 0.025, 1.30, -h / 2 + 0.10 + (pi % 6) * 0.045);
+        }
+        // PDU vertical com tomadas
+        addPart(new THREE.BoxGeometry(0.05, rackH - 0.30, 0.06), new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5 }), w / 2 - 0.09, rackH / 2, h / 2 - 0.10);
+        // Cabos de patch na frente
+        for (let ci = 0; ci < 5; ci++) {
+          const cab = this._curvedTube(
+            [
+              [w / 2 - 0.03, 1.30, -h / 2 + 0.12 + ci * 0.05],
+              [w / 2 + 0.01, 1.24 - ci * 0.03, -h / 2 + 0.14 + ci * 0.05],
+              [w / 2 + 0.01, 0.95 + ci * 0.04, -h / 2 + 0.20 + ci * 0.05],
+            ],
+            0.006, 8, 10
+          );
+          addPart(cab, new THREE.MeshStandardMaterial({ color: [0x22c55e, 0x0284c7, 0xf59e0b, 0xdc2626, 0x94a3b8][ci], roughness: 0.55 }), 0, 0, 0);
+        }
+        break;
+      }
+
+      case 'ti_bench': {
+        // Bancada de TI: tampo 0,90 m + pernas + gavetas + monitor + kit de bancada
+        const benchH = 0.90;
+        addPart(this._roundedBoxGeo(w, 0.05, h, 0.02, 0.008), this.mats.woodLight, 0, benchH, 0);
+        addPart(this._roundedBoxGeo(w - 0.04, 0.012, h - 0.04, 0.01, 0.004), new THREE.MeshStandardMaterial({ color: 0x2f4858, roughness: 0.72 }), 0, benchH + 0.03, 0);
+        for (const px of [-w / 2 + 0.06, w / 2 - 0.06]) {
+          for (const pz of [-h / 2 + 0.06, h / 2 - 0.06]) {
+            addPart(new THREE.CylinderGeometry(0.022, 0.016, benchH - 0.03, 10), this.mats.steelDark, px, (benchH - 0.03) / 2, pz);
+          }
+        }
+        addPart(new THREE.BoxGeometry(w - 0.10, 0.03, 0.03), this.mats.steelDark, 0, 0.20, -h / 2 + 0.06);
+        // Gaveteiro lateral
+        addPart(this._roundedBoxGeo(0.38, 0.52, h - 0.10, 0.012, 0.005), this.mats.steelFrame, w / 2 - 0.24, 0.44, 0);
+        for (let dIdx = 0; dIdx < 2; dIdx++) {
+          addPart(new THREE.BoxGeometry(0.012, 0.018, 0.14), this.mats.chrome, w / 2 - 0.44, 0.32 + dIdx * 0.24, 0);
+        }
+        // Monitor de bancada
+        addPart(new THREE.BoxGeometry(0.03, 0.16, 0.20), this.mats.steelDark, -w / 2 + 0.20, benchH + 0.10, 0);
+        addPart(this._roundedBoxGeo(0.50, 0.30, 0.03, 0.012, 0.005), this.mats.steelDark, -w / 2 + 0.20, benchH + 0.30, 0, 0, 0.32, 0);
+        // Ferro de solda + multimímetro + caixa de partes
+        addPart(new THREE.CylinderGeometry(0.012, 0.010, 0.16, 10), new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 }), -w / 2 + 0.12, benchH + 0.10, -h / 2 + 0.14);
+        addPart(this._roundedBoxGeo(0.11, 0.05, 0.16, 0.008, 0.004), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.6 }), w / 2 - 0.14, benchH + 0.06, h / 2 - 0.16);
+        addPart(new THREE.BoxGeometry(0.20, 0.09, 0.14), new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.65 }), -w / 2 + 0.16, benchH + 0.07, h / 2 - 0.16);
         break;
       }
 
