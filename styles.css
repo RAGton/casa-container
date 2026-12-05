@@ -599,6 +599,12 @@ body.night-mode .viewport-area {
   border: 1px solid var(--border);
 }
 
+.tag-warn {
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--accent-warm);
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
 .pill-group {
   display: flex;
   gap: 5px;
