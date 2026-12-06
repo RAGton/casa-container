@@ -519,8 +519,8 @@
         width: W,
         grossArea: round2(W * rTiLen),
         netArea: round2(rightNetW * Math.max(0.1, rTiLen - IW)),
-        description: 'Sala de TI dedicated e FECHADA para o home lab: rack 19\" com servidores/NAS, bancada de trabalho, bancada de reparos, roteador PoE, nobreak dedicado e ar-condicionado para manter a temperatura baixa o ano todo. A sala tem UMA única porta de aço-carbono opaca abrindo direto para o Pátio Interno — sem janelas e sem comunicação interna com Banheiro ou Despensa.',
-        features: ['Rack 19" com ventilação e aterramento', 'Bancada de trabalho + bancada de reparos', 'Circuito C12 exclusivo (10 A) para rack e nobreak', 'Split 9.000 BTUs para controle térmico', 'Porta única de aço opaca pro Pátio (sala fechada, sem janelas)'],
+        description: 'Sala de TI dedicated e FECHADA para o home lab: rack 19\" com servidores/NAS, bancada de trabalho, bancada de reparos, roteador PoE, nobreak dedicado e ar-condicionado para manter a temperatura baixa o ano todo. A sala tem UMA única porta de madeira maciça opaca abrindo direto para o Pátio Interno — sem janelas e sem comunicação interna com Banheiro ou Despensa.',
+        features: ['Rack 19" com ventilação e aterramento', 'Bancada de trabalho + bancada de reparos', 'Circuito C12 exclusivo (10 A) para rack e nobreak', 'Split 9.000 BTUs para controle térmico', 'Porta única de madeira opaca pro Pátio (sala fechada, sem janelas)'],
       },
       {
         id: 'despensa',
@@ -710,17 +710,17 @@
         y: rCozY0,
         orientation: 'horizontal',
       },
-      // Porta ÚNICA da Sala de TI (Home Lab): aço-carbono opaca, abrindo direto para o Pátio Interno
+      // Porta ÚNICA da Sala de TI (Home Lab): madeira maciça opaca, abrindo direto para o Pátio Interno
       // (sem porta interna p/ Banheiro ou Despensa, sem vidro e sem janela — sala fechada e climatizada)
       {
         id: 'd_ti_patio',
-        type: 'steel',
+        type: 'wood_panel',
         x: rightX0,
         y0: round2(rTiY0 + 0.42),
         y1: round2(rTiY0 + 1.62),
         orientation: 'vertical',
-        swingDir: 'right-up',
-        label: 'Porta de Aço (Sala de TI)',
+        swingDir: 'left-down',
+        label: 'Porta de Madeira (Sala de TI)',
       },
       // Porta Banheiro Visitas
       {
@@ -860,7 +860,7 @@
       ],
       lights: [
         { x: 1.22, y: lEscY0 + lEscritorioLen * 0.48, roomId: 'escritorio_duplo', r: 1.65 },
-        { x: 7.16, y: round2(rTiY0 + rTiLen * 0.50), roomId: 'sala_ti', r: 1.05 },
+        { x: 6.60, y: round2(rTiY0 + rTiLen * 0.50), roomId: 'sala_ti', r: 1.05 },
         { x: 1.22, y: lClosetY0 + lClosetLen * 0.50, roomId: 'closet', r: 1.15 },
         { x: 0.60, y: (boxY0 + boxY1) / 2, roomId: 'banheiro_suite', r: 0.90 },
         { x: 1.56, y: (lavY0 + lavY1) / 2, roomId: 'banheiro_suite', r: 1.25 },
@@ -889,10 +889,10 @@
         { x: 2.24, y: 1.10, roomId: 'escritorio_duplo', circuit: 'C4', height: 'baixa', heightM: 0.30, powerVA: 100, type: 'TUG', label: 'Apoio / Wi-Fi' },
         { x: 1.20, y: 0.16, roomId: 'escritorio_duplo', circuit: 'C9', height: 'alta', heightM: 2.20, powerVA: 1200, type: 'TUE', label: 'Split 12k BTU' },
         // Sala de TI / Home Lab (circuito C12 exclusivo + split C10)
-        { x: 8.20, y: round2(rTiY0 + 0.28), roomId: 'sala_ti', circuit: 'C12', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Rack TI (PDU)' },
-        { x: 8.20, y: round2(rTiY0 + 0.78), roomId: 'sala_ti', circuit: 'C12', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Bancada TI / Osciloscópio' },
-        { x: 8.20, y: round2(rTiY0 + 1.28), roomId: 'sala_ti', circuit: 'C12', height: 'baixa', heightM: 0.30, powerVA: 100, type: 'TUG', label: 'Nobreak / Switch PoE' },
-        { x: 7.10, y: round2(rTiY0 + 0.16), roomId: 'sala_ti', circuit: 'C10', height: 'alta', heightM: 2.20, powerVA: 1000, type: 'TUE', label: 'Split 9k BTU TI' },
+        { x: 8.20, y: round2(rTiY0 + 1.46), roomId: 'sala_ti', circuit: 'C12', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Rack TI (PDU)' },
+        { x: 6.60, y: round2(rTiY0 + 0.10), roomId: 'sala_ti', circuit: 'C12', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Bancada TI / Osciloscópio' },
+        { x: 6.95, y: round2(rTiY0 + 0.10), roomId: 'sala_ti', circuit: 'C12', height: 'baixa', heightM: 0.30, powerVA: 100, type: 'TUG', label: 'Nobreak / Switch PoE' },
+        { x: 8.20, y: round2(rTiY0 + 0.22), roomId: 'sala_ti', circuit: 'C10', height: 'alta', heightM: 2.20, powerVA: 1000, type: 'TUE', label: 'Split 9k BTU TI' },
         // Banheiro Suíte (2 TUGs 600VA na bancada ampla direita + Chuveiro C7)
         { x: 2.26, y: round2(lavY0 + 0.25), roomId: 'banheiro_suite', circuit: 'C3', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Bancada Pia 1 (20A)' },
         { x: 2.26, y: round2(lavY1 - 0.25), roomId: 'banheiro_suite', circuit: 'C3', height: 'media', heightM: 1.10, powerVA: 600, type: 'TUG', label: 'Bancada Pia 2 (20A)' },
@@ -1162,10 +1162,12 @@
     add('f_desp_shelf_r', 'pantry_shelf', 'Estante Mantimentos Dir.', b.rightInX1 - 0.48, b.rDespY0 + 0.11, 0.46, despShelfLen, 0, 'despensa', true);
     add('f_desp_shelf_l', 'pantry_shelf', 'Estante Mantimentos Esq.', b.rightInX0 + 0.04, b.rDespY0 + 0.11, 0.36, round2(Math.max(0.55, despShelfLen - 0.36)), 0, 'despensa', true);
 
-    // 6c. SALA DE TI / HOME LAB (rack 19" + bancada de trabalho + bancada de reparos)
-    add('f_ti_rack', 'server_rack', 'Rack de TI 19" (4 Servers + NAS)', b.rightInX0 + 0.06, round2(b.rTiY0 + 0.18), 0.62, 1.05, 0, 'sala_ti', true);
-    add('f_ti_bench', 'ti_bench', 'Bancada de Trabalho TI', b.rightInX0 + 0.06, round2(b.rTiY0 + 1.34), 0.58, round2(Math.max(0.50, b.rTiLen - 1.55)), 0, 'sala_ti', true);
-    add('f_ti_chair', 'office_chair', 'Cadeira TI', b.rightInX0 + 0.82, round2(b.rTiY0 + 1.52), 0.52, 0.52, 90, 'sala_ti', false);
+    // 6c. SALA DE TI / HOME LAB (rack 19" NO FUNDO da sala, encostado na parede oposta à porta e
+    // centralizado no eixo da sala; bancada de trabalho junto à divisória com o Banheiro + cadeira)
+    add('f_ti_rack', 'server_rack', 'Rack de TI 19" (4 Servers + NAS)', round2(b.rightInX1 - 1.05), round2(b.rTiY0 + 0.64), 1.05, 0.62, 180, 'sala_ti', true);
+    // (rack encostado na parede do fundo, oposta à porta; 1,05 m de profundidade em X e 0,62 m de largura frontal em Y)
+    add('f_ti_bench', 'ti_bench', 'Bancada de Trabalho TI', round2(b.rightInX0 + 0.06), round2(b.rTiY0 + 0.05), 0.90, 0.58, 0, 'sala_ti', true);
+    add('f_ti_chair', 'office_chair', 'Cadeira TI', round2(b.rightInX0 + 0.41), round2(b.rTiY0 + 0.81), 0.52, 0.52, 180, 'sala_ti', false);
 
     // 7. BANHEIRO SOCIAL / VISITAS COMPACTO (1,80 m — pia esq., vaso topo, box amplo à direita)
     add('f_bvis_vanity', 'vanity', 'Bancada / Pia', b.rightInX0 + 0.04, b.rBanhoY0 + 0.08, 0.44, 0.66, 0, 'banheiro_visitas', true);
@@ -1211,8 +1213,8 @@
     { kind: 'puff', label: 'Pufe', w: 0.46, h: 0.46 },
     { kind: 'stool', label: 'Banqueta', w: 0.34, h: 0.34 },
     { kind: 'l_desk', label: 'Mesa em L (Escritório)', w: 1.60, h: 1.20 },
-    { kind: 'server_rack', label: 'Rack de TI 19"', w: 0.62, h: 1.05 },
-    { kind: 'ti_bench', label: 'Bancada de TI', w: 0.58, h: 0.90 },
+    { kind: 'server_rack', label: 'Rack de TI 19" (1,05 × 0,62)', w: 1.05, h: 0.62 },
+    { kind: 'ti_bench', label: 'Bancada de TI (0,90 × 0,58)', w: 0.90, h: 0.58 },
   ];
 
   // ================= DIMENSIONAMENTO DE SAPATAS =================

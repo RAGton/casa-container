@@ -178,8 +178,72 @@
         this.zoomBy(factor, e.clientX, e.clientY);
       }, { passive: false });
 
+      this.svg.addEventListener('contextmenu', (e) => {
+        if (this.cadDraft) {
+          e.preventDefault();
+          this.cadDraft = null;
+          this.render();
+        }
+      });
+
       this.svg.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
+
+        // Modo Ferramenta CAD em projetos free_cad (Parede, Cômodo, Porta, Janela)
+        if (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+          const tool = this.activeTool || 'select';
+          const lvl = this.archModel.levels && this.archModel.levels[0];
+          if (lvl && (tool === 'wall' || tool === 'room' || tool === 'door' || tool === 'window')) {
+            const pt = this._clientToWorld(e.clientX, e.clientY);
+            const snapRes = this.snapEngine
+              ? this.snapEngine.snapPoint(pt, lvl, { pxPerMeter: U })
+              : { point: { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 }, indicator: null };
+
+            if (tool === 'wall' || tool === 'room') {
+              if (!this.cadDraft || this.cadDraft.tool !== tool) {
+                this.cadDraft = { tool, start: snapRes.point, hover: snapRes.point, snap: snapRes.indicator };
+                this.render();
+              } else {
+                const s = this.cadDraft.start;
+                const f = snapRes.point;
+                this.cadDraft = null;
+                if (tool === 'wall' && Math.hypot(f.x - s.x, f.y - s.y) >= 0.05) {
+                  if (this.cb.onCadAction) this.cb.onCadAction({ type: 'add_wall', start: s, end: f });
+                } else if (tool === 'room') {
+                  const x0 = Math.min(s.x, f.x), x1 = Math.max(s.x, f.x);
+                  const y0 = Math.min(s.y, f.y), y1 = Math.max(s.y, f.y);
+                  if (x1 - x0 >= 0.2 && y1 - y0 >= 0.2 && this.cb.onCadAction) {
+                    this.cb.onCadAction({
+                      type: 'add_room',
+                      boundary: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }],
+                    });
+                  }
+                }
+                this.render();
+              }
+              return;
+            }
+
+            if (tool === 'door' || tool === 'window') {
+              let best = null;
+              for (const w of lvl.entities.walls || []) {
+                const vx = w.end.x - w.start.x, vy = w.end.y - w.start.y;
+                const len2 = vx * vx + vy * vy;
+                if (len2 < 1e-6) continue;
+                const t = Math.max(0, Math.min(1, ((pt.x - w.start.x) * vx + (pt.y - w.start.y) * vy) / len2));
+                const px = w.start.x + t * vx, py = w.start.y + t * vy;
+                const dist = Math.hypot(pt.x - px, pt.y - py);
+                if (dist <= 0.60 && (!best || dist < best.dist)) {
+                  best = { wall: w, dist, pos: t * Math.sqrt(len2) };
+                }
+              }
+              if (best && this.cb.onCadAction) {
+                this.cb.onCadAction({ type: 'add_opening', openingType: tool, hostWallId: best.wall.id, position: best.pos });
+              }
+              return;
+            }
+          }
+        }
 
         // Modo Trena
         if (this.measureMode) {
@@ -234,6 +298,18 @@
       });
 
       this.svg.addEventListener('pointermove', (e) => {
+        if (this.cadDraft && this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+          const pt = this._clientToWorld(e.clientX, e.clientY);
+          const lvl = this.archModel.levels && this.archModel.levels[0];
+          const snapRes = this.snapEngine && lvl
+            ? this.snapEngine.snapPoint(pt, lvl, { pxPerMeter: U })
+            : { point: { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 }, indicator: null };
+          this.cadDraft.hover = snapRes.point;
+          this.cadDraft.snap = snapRes.indicator;
+          this.render();
+          return;
+        }
+
         if (this.measureMode && this.measurePts.length === 1) {
           const pt = this._clientToWorld(e.clientX, e.clientY);
           this.measureHover = { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 };
@@ -288,6 +364,13 @@
 
     setState(state) {
       this.layout = state.layout;
+      this.archModel = state.archModel || null;
+      this.selectionManager = state.selectionManager || null;
+      this.snapEngine = state.snapEngine || null;
+      if (this.activeTool !== (state.activeTool || 'select')) {
+        this.cadDraft = null;
+      }
+      this.activeTool = state.activeTool || 'select';
       this.footings = state.footings || null;
       this.furniture = state.furniture;
       this.layers = state.layers;
@@ -305,6 +388,10 @@
     }
 
     render() {
+      if (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+        this._renderGenericArchModel();
+        return;
+      }
       if (!this.layout) return;
       const g = this.gScene;
       g.innerHTML = '';
@@ -634,14 +721,20 @@
           break;
         }
 
-        case 'server_rack':
+        case 'server_rack': {
+          // Rack 19" encostado na parede do fundo: 1,05 m de profundidade (X) × 0,62 m de largura (Y)
+          // Face frontal (servidores + LEDs) no lado +X LOCAL do grupo (igual ao 3D);
+          // com rot=180 o +X local vira -X do mundo, apontando para o interior da sala.
+          const fx = x + w - 9;
           el('rect', { x, y, width: w, height: h, fill: '#1e293b', stroke, 'stroke-width': sw, rx: 2 }, grp);
-          for (let uy = y + 8; uy < y + h - 6; uy += 11) {
-            el('rect', { x: x + 3, y: uy, width: w - 6, height: 8, fill: '#334155', stroke: '#475569', 'stroke-width': 0.6 }, grp);
-            el('circle', { cx: x + w - 7, cy: uy + 4, r: 1.8, fill: '#22c55e' }, grp);
-            el('circle', { cx: x + w - 12, cy: uy + 4, r: 1.8, fill: '#38bdf8' }, grp);
+          el('rect', { x: fx, y: y + 2, width: 7, height: h - 4, fill: '#334155', stroke: '#475569', 'stroke-width': 0.6 }, grp);
+          for (let uy = y + 6; uy < y + h - 5; uy += 9) {
+            el('rect', { x: fx + 1, y: uy, width: 5, height: 5, fill: '#0f172a' }, grp);
+            el('circle', { cx: fx + 3, cy: uy + 2.5, r: 1.4, fill: '#22c55e' }, grp);
+            el('circle', { cx: fx + 6, cy: uy + 2.5, r: 1.2, fill: '#38bdf8' }, grp);
           }
           break;
+        }
 
         case 'ti_bench':
           el('rect', { x, y, width: w, height: h, fill: '#c99b66', stroke, 'stroke-width': sw, rx: 2 }, grp);
@@ -1024,15 +1117,23 @@
         return;
       }
 
-      if (d.type === 'steel') {
-        // Porta de aço-carbono opaca (Sala de TI): folha maciça + batente + maçaneta
+      if (d.type === 'wood_panel') {
+        // Porta de madeira maciça opaca (Sala de TI): folha + batente + 2 painéis rebaixados + maçaneta
         const h2 = (d.y1 - d.y0) * U;
-        el('rect', { x: (d.x - 0.06) * U, y: d.y0 * U, width: 12, height: h2, fill: '#3d4a57', stroke: '#1e293b', 'stroke-width': 1.4 }, gWalls);
-        el('rect', { x: (d.x - 0.055) * U + 2, y: d.y0 * U + 3, width: 9, height: h2 - 6, fill: '#4b5b6b', stroke: '#243244', 'stroke-width': 0.9 }, gWalls);
-        for (let k = 1; k <= 3; k++) {
-          el('line', { x1: (d.x - 0.05) * U + 2, y1: d.y0 * U + 3 + ((h2 - 6) / 4) * k, x2: (d.x + 0.04) * U - 2, y2: d.y0 * U + 3 + ((h2 - 6) / 4) * k, stroke: '#1f2937', 'stroke-width': 1 }, gWalls);
+        // batentes laterais e verga
+        el('rect', { x: (d.x - 0.07) * U, y: (d.y0 - 0.035) * U, width: 14, height: 5, fill: '#a46c3b', stroke: '#451a03', 'stroke-width': 1 }, gWalls);
+        el('rect', { x: (d.x - 0.07) * U, y: (d.y1 + 0.035) * U, width: 14, height: 5, fill: '#a46c3b', stroke: '#451a03', 'stroke-width': 1 }, gWalls);
+        // folha
+        el('rect', { x: (d.x - 0.06) * U, y: d.y0 * U, width: 12, height: h2, fill: '#d1b184', stroke: '#451a03', 'stroke-width': 1.4 }, gWalls);
+        // painéis rebaixados
+        for (const pf of [0.22, 0.62]) {
+          const py = d.y0 * U + h2 * pf;
+          const ph = h2 * 0.30;
+          el('rect', { x: (d.x - 0.05) * U, y: py, width: 10, height: ph, fill: '#c99b66', stroke: '#7c4a1d', 'stroke-width': 0.9 }, gWalls);
+          el('rect', { x: (d.x - 0.045) * U, y: py + 1.5, width: 8, height: ph - 3, fill: '#d9b183', stroke: '#a46c3b', 'stroke-width': 0.6 }, gWalls);
         }
-        el('circle', { cx: (d.x + 0.02) * U, cy: d.y0 * U + h2 * 0.5, r: 2.6, fill: '#e2e8f0', stroke: '#64748b', 'stroke-width': 0.8 }, gWalls);
+        // maçaneta
+        el('circle', { cx: (d.x + 0.02) * U, cy: d.y0 * U + h2 * 0.5, r: 2.4, fill: '#e2e8f0', stroke: '#64748b', 'stroke-width': 0.8 }, gWalls);
         return;
       }
 
@@ -1618,6 +1719,218 @@
       el('rect', { x: mx - 34, y: my - 13, width: 68, height: 22, rx: 5, fill: '#be123c' }, this.gMeasure);
       const t = el('text', { x: mx, y: my + 2, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: '#fff' }, this.gMeasure);
       t.textContent = label;
+    }
+
+    _renderGenericArchModel() {
+      const g = this.gScene;
+      g.innerHTML = '';
+      const bgFill = this.nightMode ? '#0b111a' : '#f8fafc';
+      el('rect', { x: -400, y: -400, width: 1800, height: 1800, fill: bgFill }, g);
+
+      // Grade de referência, origem (0,0), eixos e escala (não persistidos como geometria)
+      const gGrid = el('g', { id: 'archGridGuide' }, g);
+      const gridColorMinor = this.nightMode ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.06)';
+      const gridColorMajor = this.nightMode ? 'rgba(148,163,184,0.18)' : 'rgba(15,23,42,0.14)';
+      for (let m = -5; m <= 20; m += 0.5) {
+        const isMajor = Math.abs(m - Math.round(m)) < 1e-6;
+        const px = m * U;
+        el('line', { x1: px, y1: -5 * U, x2: px, y2: 20 * U, stroke: isMajor ? gridColorMajor : gridColorMinor, 'stroke-width': isMajor ? 1 : 0.6 }, gGrid);
+        el('line', { x1: -5 * U, y1: px, x2: 20 * U, y2: px, stroke: isMajor ? gridColorMajor : gridColorMinor, 'stroke-width': isMajor ? 1 : 0.6 }, gGrid);
+      }
+      // Eixos X / Y e Origem (0,0)
+      el('line', { x1: 0, y1: 0, x2: 2.0 * U, y2: 0, stroke: '#ef4444', 'stroke-width': 2 }, gGrid);
+      el('line', { x1: 0, y1: 0, x2: 0, y2: 2.0 * U, stroke: '#22c55e', 'stroke-width': 2 }, gGrid);
+      el('circle', { cx: 0, cy: 0, r: 4, fill: '#38bdf8', stroke: '#fff', 'stroke-width': 1.2 }, gGrid);
+      const tOrig = el('text', { x: 6, y: -6, 'font-size': 10, fill: '#64748b' }, gGrid);
+      tOrig.textContent = '0,0';
+      // Barra de escala (1,00 m)
+      el('line', { x1: 0, y1: -0.6 * U, x2: 1.0 * U, y2: -0.6 * U, stroke: this.nightMode ? '#cbd5e1' : '#334155', 'stroke-width': 2 }, gGrid);
+      const tScale = el('text', { x: 0.5 * U, y: -0.75 * U, 'text-anchor': 'middle', 'font-size': 10, fill: this.nightMode ? '#cbd5e1' : '#334155' }, gGrid);
+      tScale.textContent = '1,00 m';
+
+      const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
+      if (!lvl || !lvl.entities) return;
+
+      const isSel = (id) => Boolean(this.selectionManager && this.selectionManager.isSelected(id));
+
+      // 1. Cômodos (polígonos)
+      const gRooms = el('g', { id: 'archRooms' }, g);
+      for (const r of lvl.entities.rooms || []) {
+        if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
+        const pts = r.boundary.map((p) => `${p.x * U},${p.y * U}`).join(' ');
+        const poly = el('polygon', {
+          points: pts,
+          fill: this.nightMode ? '#1e293b' : '#e2e8f0',
+          stroke: isSel(r.id) ? '#38bdf8' : '#94a3b8',
+          'stroke-width': isSel(r.id) ? 2.5 : 1,
+          style: 'cursor:pointer',
+        }, gRooms);
+        poly.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (this.selectionManager) {
+            this.selectionManager.select({ entityType: 'room', entityId: r.id, levelId: lvl.id }, ev.shiftKey);
+            this.render();
+          }
+        });
+        const cx = (r.boundary.reduce((s, p) => s + p.x, 0) / r.boundary.length) * U;
+        const cy = (r.boundary.reduce((s, p) => s + p.y, 0) / r.boundary.length) * U;
+        const tName = el('text', { x: cx, y: cy - 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: this.nightMode ? '#f1f5f9' : '#0f172a' }, gRooms);
+        tName.textContent = r.name;
+        const tArea = el('text', { x: cx, y: cy + 12, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#64748b' }, gRooms);
+        tArea.textContent = `${Number(r.floorArea || 0).toFixed(2).replace('.', ',')} m²`;
+      }
+
+      // 2. Paredes e aberturas
+      const gWalls = el('g', { id: 'archWalls' }, g);
+      const wallMap = new Map();
+      for (const w of lvl.entities.walls || []) {
+        wallMap.set(w.id, w);
+        const wEl = el('line', {
+          x1: w.start.x * U,
+          y1: w.start.y * U,
+          x2: w.end.x * U,
+          y2: w.end.y * U,
+          stroke: isSel(w.id) ? '#38bdf8' : (this.nightMode ? '#cbd5e1' : '#1e293b'),
+          'stroke-width': Math.max(4, (w.thickness || 0.15) * U),
+          'stroke-linecap': 'square',
+          style: 'cursor:pointer',
+        }, gWalls);
+        wEl.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (this.selectionManager) {
+            this.selectionManager.select({ entityType: 'wall', entityId: w.id, levelId: lvl.id }, ev.shiftKey);
+            this.render();
+          }
+        });
+      }
+
+      for (const op of lvl.entities.openings || []) {
+        const host = wallMap.get(op.hostWallId);
+        if (!host) continue;
+        const dx = host.end.x - host.start.x;
+        const dy = host.end.y - host.start.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const ux = dx / len, uy = dy / len;
+        const cx = host.start.x + ux * op.position;
+        const cy = host.start.y + uy * op.position;
+        const half = (op.width || 0.8) / 2;
+        const opEl = el('line', {
+          x1: (cx - ux * half) * U,
+          y1: (cy - uy * half) * U,
+          x2: (cx + ux * half) * U,
+          y2: (cy + uy * half) * U,
+          stroke: isSel(op.id) ? '#34d399' : (op.type === 'door' ? '#f59e0b' : '#38bdf8'),
+          'stroke-width': Math.max(5, (host.thickness || 0.15) * U + 2),
+          style: 'cursor:pointer',
+        }, gWalls);
+        opEl.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (this.selectionManager) {
+            this.selectionManager.select({ entityType: 'opening', entityId: op.id, levelId: lvl.id }, ev.shiftKey);
+            this.render();
+          }
+        });
+      }
+
+      // Cotas automáticas das paredes
+      const gDims = el('g', { id: 'archWallDims' }, g);
+      for (const w of lvl.entities.walls || []) {
+        const len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+        if (len < 0.1) continue;
+        const mx = ((w.start.x + w.end.x) / 2) * U;
+        const my = ((w.start.y + w.end.y) / 2) * U;
+        const tDim = el('text', {
+          x: mx, y: my - 8, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 600,
+          fill: this.nightMode ? '#94a3b8' : '#334155',
+        }, gDims);
+        tDim.textContent = fmtM(len);
+      }
+
+      // 3. Móveis
+      const gFurn = el('g', { id: 'archFurniture' }, g);
+      for (const f of lvl.entities.furniture || []) {
+        const fw = (f.dimensions?.w || 0.8) * U;
+        const fh = (f.dimensions?.h || 0.8) * U;
+        const fx = f.position.x * U;
+        const fy = f.position.y * U;
+        const grp = el('g', { transform: `translate(${fx},${fy}) rotate(${f.rotation || 0})`, style: 'cursor:pointer' }, gFurn);
+        el('rect', {
+          x: -fw / 2,
+          y: -fh / 2,
+          width: fw,
+          height: fh,
+          rx: 3,
+          fill: isSel(f.id) ? 'rgba(56, 189, 248, 0.35)' : 'rgba(148, 163, 184, 0.35)',
+          stroke: isSel(f.id) ? '#38bdf8' : '#475569',
+          'stroke-width': isSel(f.id) ? 2 : 1.2,
+        }, grp);
+        const tf = el('text', { x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 9.5, fill: this.nightMode ? '#f8fafc' : '#0f172a' }, grp);
+        tf.textContent = f.label || f.type;
+        grp.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (this.selectionManager) {
+            this.selectionManager.select({ entityType: 'furniture', entityId: f.id, levelId: lvl.id }, ev.shiftKey);
+            this.render();
+          }
+        });
+      }
+
+      // 4. Preview de desenho CAD + indicador de Snap
+      if (this.cadDraft) {
+        const gDraft = el('g', { id: 'archCadDraft' }, g);
+        const s = this.cadDraft.start;
+        const h = this.cadDraft.hover || s;
+        if (this.cadDraft.tool === 'wall') {
+          el('line', {
+            x1: s.x * U, y1: s.y * U, x2: h.x * U, y2: h.y * U,
+            stroke: '#38bdf8', 'stroke-width': 0.15 * U, 'stroke-dasharray': '6 4', opacity: 0.85,
+          }, gDraft);
+          const len = Math.hypot(h.x - s.x, h.y - s.y);
+          const lbl = el('text', { x: ((s.x + h.x) / 2) * U, y: ((s.y + h.y) / 2) * U - 10, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#0284c7' }, gDraft);
+          lbl.textContent = fmtM(len);
+        } else if (this.cadDraft.tool === 'room') {
+          const x0 = Math.min(s.x, h.x), y0 = Math.min(s.y, h.y);
+          const w = Math.abs(h.x - s.x), ht = Math.abs(h.y - s.y);
+          el('rect', {
+            x: x0 * U, y: y0 * U, width: w * U, height: ht * U,
+            fill: 'rgba(56, 189, 248, 0.15)', stroke: '#38bdf8', 'stroke-width': 2, 'stroke-dasharray': '5 3',
+          }, gDraft);
+          const lbl = el('text', { x: (x0 + w / 2) * U, y: (y0 + ht / 2) * U, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#0284c7' }, gDraft);
+          lbl.textContent = `${fmtM(w)} × ${fmtM(ht)}`;
+        }
+        if (this.cadDraft.snap) {
+          el('circle', {
+            cx: this.cadDraft.snap.x * U, cy: this.cadDraft.snap.y * U, r: 5,
+            fill: '#f59e0b', stroke: '#fff', 'stroke-width': 1.5,
+          }, gDraft);
+        }
+      }
+    }
+
+    cancelDraft() {
+      if (this.cadDraft) {
+        this.cadDraft = null;
+        this.render();
+      }
+    }
+
+    commitWallWithLength(lengthM) {
+      const len = Number(lengthM);
+      if (!this.cadDraft || this.cadDraft.tool !== 'wall' || !Number.isFinite(len) || len < 0.05) return false;
+      const s = this.cadDraft.start;
+      const h = this.cadDraft.hover || { x: s.x + 1, y: s.y };
+      const dx = h.x - s.x, dy = h.y - s.y;
+      const cur = Math.hypot(dx, dy);
+      const ux = cur > 1e-4 ? dx / cur : 1;
+      const uy = cur > 1e-4 ? dy / cur : 0;
+      const end = {
+        x: Math.round((s.x + ux * len) * 100) / 100,
+        y: Math.round((s.y + uy * len) * 100) / 100,
+      };
+      this.cadDraft = null;
+      if (this.cb.onCadAction) this.cb.onCadAction({ type: 'add_wall', start: s, end });
+      this.render();
+      return true;
     }
 
     exportSvgString() {

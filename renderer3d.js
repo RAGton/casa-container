@@ -233,6 +233,10 @@ export class Renderer3D {
     this.fpLastY = 0;
     this._lastRayTs = 0;
     this.disposed = false;
+    this.active = true;
+    this._rafId = 0;
+    this.navMode = 'orbit';
+    this._fpBounds = null;
     this.fallback2D = false;
     this.palette = Object.assign({}, DEFAULT_PALETTE);
     this._paletteRaf = 0;
@@ -351,6 +355,20 @@ export class Renderer3D {
       if (patch[k] !== undefined && patch[k] !== null) p[k] = patch[k];
     }
     this._applyPalette();
+
+    // Marca materiais e texturas compartilhadas para não serem descartadas no rebuild
+    for (const key of Object.keys(this.mats)) {
+      const m = this.mats[key];
+      if (!m) continue;
+      m.userData = m.userData || {};
+      m.userData.shared = true;
+      for (const texKey of ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'aoMap']) {
+        if (m[texKey]) {
+          m[texKey].userData = m[texKey].userData || {};
+          m[texKey].userData.shared = true;
+        }
+      }
+    }
   }
 
   _applyPalette() {
@@ -633,6 +651,20 @@ export class Renderer3D {
     });
 
     this._applyPalette();
+
+    // Marca materiais e texturas compartilhadas para não serem descartadas no rebuild
+    for (const key of Object.keys(this.mats)) {
+      const m = this.mats[key];
+      if (!m) continue;
+      m.userData = m.userData || {};
+      m.userData.shared = true;
+      for (const texKey of ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'aoMap']) {
+        if (m[texKey]) {
+          m[texKey].userData = m[texKey].userData || {};
+          m[texKey].userData.shared = true;
+        }
+      }
+    }
   }
 
   // Geometria arredondada para almofadas, colchões, tampos e estofados (zero visual quadrado)
@@ -784,17 +816,141 @@ export class Renderer3D {
     this.sunLight.color.setRGB(1.0, gCol / 255, bCol / 255);
   }
 
+  setActive(visible) {
+    this.active = Boolean(visible);
+    if (this.fallback2D) return;
+    if (!this.active) {
+      if (this._rafId) {
+        cancelAnimationFrame(this._rafId);
+        this._rafId = 0;
+      }
+      return;
+    }
+    this._resize();
+    if (!this._rafId) this._animate();
+  }
+
+  setNavMode(mode) {
+    this.navMode = mode === 'pan' ? 'pan' : 'orbit';
+    if (!this.controls) return;
+    if (this.navMode === 'pan') {
+      this.controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+      this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+    } else {
+      this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+      this.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
+    }
+  }
+
+  getSceneBounds(includeGuides = false) {
+    const box = new THREE.Box3();
+    if (!this.rootGroup) return box.set(new THREE.Vector3(-5, 0, -5), new THREE.Vector3(5, 3, 5));
+    let hasArch = false;
+    this.rootGroup.traverse((o) => {
+      if (o.isMesh && !o.userData?.isGuide) {
+        box.expandByObject(o);
+        hasArch = true;
+      }
+    });
+    if (!hasArch && includeGuides) {
+      box.setFromObject(this.rootGroup);
+    }
+    if (box.isEmpty()) {
+      box.set(new THREE.Vector3(-5, 0, -5), new THREE.Vector3(5, 3, 5));
+    }
+    return box;
+  }
+
+  frameBounds(box) {
+    if (this.fallback2D || !this.camera || !this.controls) return;
+    const b = box && !box.isEmpty() ? box : this.getSceneBounds(true);
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    b.getCenter(center);
+    b.getSize(size);
+    const radius = Math.max(2.0, size.length() * 0.5);
+    const fovRad = THREE.MathUtils.degToRad(this.camera.fov || 48);
+    const dist = (radius / Math.sin(fovRad / 2)) * 1.12;
+    const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+    if (dir.lengthSq() < 1e-4) dir.set(-0.7, 0.55, 0.7);
+    dir.normalize();
+    this.controls.target.copy(center);
+    this.camera.position.copy(center).addScaledVector(dir, dist);
+    this.controls.update();
+  }
+
+  frameProject() {
+    this.frameBounds(this.getSceneBounds(true));
+  }
+
+  frameEntity(entityId) {
+    if (this.fallback2D || !this.rootGroup || !entityId) return false;
+    const box = new THREE.Box3();
+    let found = false;
+    this.rootGroup.traverse((o) => {
+      if (o.userData && o.userData.entityId === entityId) {
+        box.expandByObject(o);
+        found = true;
+      }
+    });
+    if (!found || box.isEmpty()) return false;
+    this.frameBounds(box);
+    return true;
+  }
+
+  setStandardCamera(name) {
+    if (this.fallback2D || !this.camera || !this.controls) return;
+    const box = this.getSceneBounds(true);
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const radius = Math.max(3.0, size.length() * 0.5);
+    const fovRad = THREE.MathUtils.degToRad(this.camera.fov || 48);
+    const dist = (radius / Math.sin(fovRad / 2)) * 1.15;
+
+    const dirs = {
+      perspectiva: new THREE.Vector3(-0.72, 0.52, 0.72),
+      fachada: new THREE.Vector3(0, 0.18, 1),
+      fundos: new THREE.Vector3(0, 0.18, -1),
+      lateral_esquerda: new THREE.Vector3(-1, 0.18, 0),
+      lateral_direita: new THREE.Vector3(1, 0.18, 0),
+      superior: new THREE.Vector3(0.001, 1, 0.001),
+      isometrica: new THREE.Vector3(0.75, 0.65, 0.75),
+    };
+    const dir = (dirs[name] || dirs.perspectiva).clone().normalize();
+    this.controls.target.copy(center);
+    this.camera.position.copy(center).addScaledVector(dir, dist);
+    this.controls.update();
+  }
+
   setFirstPerson(enabled) {
     if (this.fallback2D) return;
     this.firstPerson = Boolean(enabled);
     if (this.firstPerson) {
       this.controls.enabled = false;
-      const L = this.layout ? this.layout.constants.LOT : { HOUSE_Y0: 12, HOUSE_X0: 0.32 };
-      const hx = L.HOUSE_X0 || 0.32;
-      const hy = L.HOUSE_Y0 || 12;
-      const elev = this.layout ? this.layout.constants.ELEVATION_H : 0.50;
-      const startPt = this._pt(hx + 4.19, hy + 14.35, elev + 1.65);
-      this.camera.position.set(startPt[0], startPt[1], startPt[2]);
+      const isFreeCad = Boolean(this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad');
+      if (isFreeCad) {
+        const box = this.getSceneBounds(true);
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        this._fpBounds = {
+          minX: box.min.x - 6,
+          maxX: box.max.x + 6,
+          minZ: box.min.z - 6,
+          maxZ: box.max.z + 6,
+          floorY: Math.max(0, box.min.y),
+        };
+        this.camera.position.set(center.x, this._fpBounds.floorY + 1.65, box.max.z + 2.5);
+      } else {
+        const L = this.layout ? this.layout.constants.LOT : { HOUSE_Y0: 12, HOUSE_X0: 0.32 };
+        const hx = L.HOUSE_X0 || 0.32;
+        const hy = L.HOUSE_Y0 || 12;
+        const elev = this.layout ? this.layout.constants.ELEVATION_H : 0.50;
+        this._fpBounds = { minX: -4.75, maxX: 4.75, minZ: -24.2, maxZ: 24.2, floorY: elev, legacyLot: true };
+        const startPt = this._pt(hx + 4.19, hy + 14.35, elev + 1.65);
+        this.camera.position.set(startPt[0], startPt[1], startPt[2]);
+      }
       this.fpYaw = 0; // olhando para -Z (norte: dentro da porta da Recepção -> Sala -> Pátio)
       this.fpPitch = -0.04;
       this.camera.rotation.set(this.fpPitch, this.fpYaw, 0, 'YXZ');
@@ -817,8 +973,11 @@ export class Renderer3D {
   }
 
   _animate() {
-    if (this.disposed || this.fallback2D) return;
-    requestAnimationFrame(() => this._animate());
+    if (this.disposed || this.fallback2D || !this.active) {
+      this._rafId = 0;
+      return;
+    }
+    this._rafId = requestAnimationFrame(() => this._animate());
     if (this.waterTex) this.waterTex.offset.y += 0.016;
 
     if (this.firstPerson) {
@@ -831,11 +990,16 @@ export class Renderer3D {
       if (this.fpKeys.KeyD || this.fpKeys.ArrowRight) this.camera.position.addScaledVector(right, spd);
       if (this.fpKeys.KeyA || this.fpKeys.ArrowLeft) this.camera.position.addScaledVector(right, -spd);
 
-      this.camera.position.x = Math.max(-4.75, Math.min(4.75, this.camera.position.x));
-      this.camera.position.z = Math.max(-24.2, Math.min(24.2, this.camera.position.z));
-      const elev = this.layout ? this.layout.constants.ELEVATION_H : 0.50;
-      const inHouseFootprint = this.camera.position.x >= -4.8 && this.camera.position.x <= 4.0 && this.camera.position.z >= -13.1 && this.camera.position.z <= 2.2;
-      this.camera.position.y = (inHouseFootprint ? elev : 0.0) + 1.65;
+      const fb = this._fpBounds || { minX: -4.75, maxX: 4.75, minZ: -24.2, maxZ: 24.2, floorY: 0.50, legacyLot: true };
+      this.camera.position.x = Math.max(fb.minX, Math.min(fb.maxX, this.camera.position.x));
+      this.camera.position.z = Math.max(fb.minZ, Math.min(fb.maxZ, this.camera.position.z));
+      if (fb.legacyLot) {
+        const elev = this.layout ? this.layout.constants.ELEVATION_H : 0.50;
+        const inHouseFootprint = this.camera.position.x >= -4.8 && this.camera.position.x <= 4.0 && this.camera.position.z >= -13.1 && this.camera.position.z <= 2.2;
+        this.camera.position.y = (inHouseFootprint ? elev : 0.0) + 1.65;
+      } else {
+        this.camera.position.y = fb.floorY + 1.65;
+      }
       this.camera.rotation.set(this.fpPitch, this.fpYaw, 0, 'YXZ');
     } else {
       this.controls.update();
@@ -846,6 +1010,15 @@ export class Renderer3D {
 
   setPreset(name) {
     if (this.fallback2D) return;
+    const standardNames = new Set(['perspectiva', 'fachada', 'fundos', 'lateral_esquerda', 'lateral_direita', 'superior', 'isometrica']);
+    if (standardNames.has(name)) {
+      this.setStandardCamera(name);
+      return;
+    }
+    if (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+      this.setStandardCamera('perspectiva');
+      return;
+    }
     const L = this.layout ? this.layout.constants.LOT : { HOUSE_Y0: 12, HOUSE_X0: 0.32 };
     const hy = L.HOUSE_Y0;
     const cx = (L.HOUSE_X0 || 0.32) + 4.19 - 5.0; // centro X da casa (-0.49)
@@ -876,6 +1049,7 @@ export class Renderer3D {
   setState(state) {
     if (this.fallback2D) return;
     this.layout = state.layout;
+    this.archModel = state.archModel || null;
     this.footings = state.footings;
     this.furniture = state.furniture || [];
     this.floorSystem = state.floorSystem || 'painel_wall';
@@ -1102,14 +1276,133 @@ export class Renderer3D {
     }
   }
 
+  _buildGenericArchScene(g) {
+    this.pickables = [];
+    const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
+    if (!lvl || !lvl.entities) return;
+
+    // Grade e eixos de referência (não são entidades arquitetônicas)
+    const grid = new THREE.GridHelper(24, 24, 0x475569, 0x1e293b);
+    grid.position.set(0, 0, 0);
+    grid.userData.isGuide = true;
+    g.add(grid);
+    const axes = new THREE.AxesHelper(1.5);
+    axes.position.set(0, 0.01, 0);
+    axes.userData.isGuide = true;
+    g.add(axes);
+
+    // Pisos dos cômodos
+    for (const r of lvl.entities.rooms || []) {
+      if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of r.boundary) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      }
+      const w = Math.max(0.2, maxX - minX);
+      const d = Math.max(0.2, maxY - minY);
+      const slab = this._addBox(g, w, 0.08, d, (minX + maxX) / 2, (minY + maxY) / 2, 0, this.mats.tileFloor || this.mats.concrete, false, true);
+      slab.userData.entityId = r.id;
+      this._registerPick(slab, 'Cômodo', r.name, `${Number(r.floorArea || 0).toFixed(2)} m²`);
+    }
+
+    // Paredes genéricas com vãos de portas e janelas
+    const openingsByWall = new Map();
+    for (const op of lvl.entities.openings || []) {
+      if (!openingsByWall.has(op.hostWallId)) openingsByWall.set(op.hostWallId, []);
+      openingsByWall.get(op.hostWallId).push(op);
+    }
+
+    for (const w of lvl.entities.walls || []) {
+      const dx = w.end.x - w.start.x;
+      const dy = w.end.y - w.start.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.05) continue;
+      const angle = Math.atan2(dy, dx);
+      const wallH = this.cutaway ? Math.min(w.height || 2.9, 1.7) : (w.height || 2.9);
+      const thick = w.thickness || 0.15;
+      const wallGroup = new THREE.Group();
+      wallGroup.userData.entityId = w.id;
+      const midP = this._pt(w.start.x, w.start.y, 0.08);
+      wallGroup.position.set(midP[0], midP[1], midP[2]);
+      wallGroup.rotation.y = -angle;
+
+      const ops = (openingsByWall.get(w.id) || []).slice().sort((a, b) => a.position - b.position);
+      const addSeg = (segStart, segEnd, zBot, zTop, mat) => {
+        const sLen = segEnd - segStart;
+        const sH = zTop - zBot;
+        if (sLen <= 0.01 || sH <= 0.01) return;
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(sLen, sH, thick), mat);
+        mesh.position.set((segStart + segEnd) / 2, zBot + sH / 2, 0);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        wallGroup.add(mesh);
+      };
+
+      let cursor = 0;
+      const wallMat = w.constructionSystemId === 'drywall' ? this.mats.drywallInt : this.mats.masonryWall;
+      for (const op of ops) {
+        const opStart = Math.max(0, op.position - (op.width || 0.8) / 2);
+        const opEnd = Math.min(len, op.position + (op.width || 0.8) / 2);
+        addSeg(cursor, opStart, 0, wallH, wallMat);
+        const sill = Math.min(wallH, op.sillHeight || 0);
+        const head = Math.min(wallH, sill + (op.height || 2.1));
+        if (sill > 0.01) addSeg(opStart, opEnd, 0, sill, wallMat);
+        if (wallH - head > 0.01) addSeg(opStart, opEnd, head, wallH, wallMat);
+        if (op.type === 'window' && head > sill) {
+          const gMesh = new THREE.Mesh(new THREE.BoxGeometry(opEnd - opStart, head - sill, 0.02), this.mats.glass);
+          gMesh.position.set((opStart + opEnd) / 2, sill + (head - sill) / 2, 0);
+          wallGroup.add(gMesh);
+        }
+        cursor = opEnd;
+      }
+      addSeg(cursor, len, 0, wallH, wallMat);
+      g.add(wallGroup);
+    }
+
+    // Móveis genéricos
+    for (const f of lvl.entities.furniture || []) {
+      const fw = f.dimensions?.w || 0.8;
+      const fh = f.dimensions?.h || 0.8;
+      const m = this._addBox(g, fw, 0.75, fh, f.position.x, f.position.y, 0.08, this.mats.woodWarm, true, true);
+      m.rotation.y = -((f.rotation || 0) * Math.PI) / 180;
+      m.userData.entityId = f.id;
+      this._registerPick(m, 'Mobiliário', f.label || f.type, `${fw.toFixed(2)} × ${fh.toFixed(2)} m`);
+    }
+  }
+
+  _disposeObjectResources(obj) {
+    if (!obj) return;
+    obj.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (const m of mats) {
+        if (!m || (m.userData && m.userData.shared)) continue;
+        for (const texKey of ['map', 'bumpMap', 'roughnessMap', 'normalMap', 'aoMap']) {
+          if (m[texKey] && !(m[texKey].userData && m[texKey].userData.shared)) {
+            m[texKey].dispose();
+          }
+        }
+        m.dispose();
+      }
+    });
+  }
+
   _rebuildScene() {
     while (this.rootGroup.children.length) {
       const ch = this.rootGroup.children[0];
       this.rootGroup.remove(ch);
-      ch.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+      this._disposeObjectResources(ch);
     }
     while (this.nightLightsGroup.children.length) {
-      this.nightLightsGroup.remove(this.nightLightsGroup.children[0]);
+      const ch = this.nightLightsGroup.children[0];
+      this.nightLightsGroup.remove(ch);
+      this._disposeObjectResources(ch);
+    }
+
+    if (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+      this._buildGenericArchScene(this.rootGroup);
+      return;
     }
 
     if (!this.layout) return;
@@ -1277,25 +1570,31 @@ export class Renderer3D {
       this._addWallWithOpenings(g, 'x', hy + 12.14, hx + 5.94, hx + 8.38, elev, wallTop, 0.10, rightFrontOps, this.mats.container, hasGlass);
       rightOps = { rightInOps, rightOutOps, rightBackOps, rightFrontOps };
 
-      // Porta de AÇO opaca da Sala de TI (única porta da sala, abrindo direto pro Pátio Interno)
-      const steelDoor = this.layout.doors.find((d) => d.type === 'steel' && Math.abs(d.x - b.rightX0) < 0.05);
-      if (steelDoor) {
-        const dw = steelDoor.y1 - steelDoor.y0;
+      // Porta de MADEIRA maciça opaca da Sala de TI (única porta da sala, abrindo direto pro Pátio Interno)
+      const woodDoor = this.layout.doors.find((d) => d.type === 'wood_panel' && Math.abs(d.x - b.rightX0) < 0.05);
+      if (woodDoor) {
+        const dw = woodDoor.y1 - woodDoor.y0;
         const dh = 2.15;
-        const midY = hy + (steelDoor.y0 + steelDoor.y1) / 2;
+        const midY = hy + (woodDoor.y0 + woodDoor.y1) / 2;
         const leafX = hx + b.rightX0 + 0.05;
-        // Folha de aço (chapa) fechando todo o vão — sem vidro
-        this._addBox(g, 0.16, dh, dw - 0.03, leafX, midY, elev, this.mats.steelDoor);
-        // Nervuras horizontais da chapa
-        for (let k = 1; k <= 3; k++) {
-          this._addBox(g, 0.175, 0.03, dw - 0.09, leafX, midY, elev + (dh / 4) * k, this.mats.steelDark);
+        // Batente de madeira + folha maciça fechando todo o vão — sem vidro
+        this._addBox(g, 0.13, dh + 0.08, 0.07, leafX, midY - dw / 2 - 0.035, elev, this.mats.woodWarm);
+        this._addBox(g, 0.13, dh + 0.08, 0.07, leafX, midY + dw / 2 + 0.035, elev, this.mats.woodWarm);
+        this._addBox(g, 0.13, 0.07, dw + 0.14, leafX, midY, elev + dh + 0.035, this.mats.woodWarm);
+        // Folha de madeira maciça (2,10 m) — totalmente opaca, fechando todo o vão da parede
+        this._addBox(g, 0.10, dh, dw - 0.01, leafX, midY, elev, this.mats.woodLight);
+        // 2 painéis rebaixados (moldura + fundo)
+        for (const py of [0.52, 1.52]) {
+          this._addBox(g, 0.11, 0.78, dw - 0.28, leafX, midY, elev + py, this.mats.woodWarm);
+          this._addBox(g, 0.115, 0.66, dw - 0.40, leafX, midY, elev + py, this.mats.woodLight);
         }
-        // Kickplate (chapa de proteção contra arranhões) + maçaneta + 2 dobradiças
-        this._addBox(g, 0.175, 0.28, dw - 0.05, leafX, midY, elev + 0.02, this.mats.steelDark);
-        this._addBox(g, 0.21, 0.05, 0.05, leafX, midY + dw / 2 - 0.16, elev + 1.05, this.mats.chrome);
-        for (const hyy of [-dw / 2 + 0.10, dw / 2 - 0.10]) {
-          this._addBox(g, 0.19, 0.11, 0.05, leafX, midY + hyy, elev + 0.30, this.mats.steelDark);
-          this._addBox(g, 0.19, 0.11, 0.05, leafX, midY + hyy, elev + dh - 0.30, this.mats.steelDark);
+        // Topo/base + maçaneta cromada + 3 dobradiças
+        this._addBox(g, 0.115, 0.05, dw - 0.01, leafX, midY, elev + dh - 0.025, this.mats.woodWarm);
+        this._addBox(g, 0.115, 0.22, dw - 0.01, leafX, midY, elev + 0.11, this.mats.steelDark);
+        this._addBox(g, 0.15, 0.045, 0.16, leafX, midY + dw / 2 - 0.16, elev + 1.05, this.mats.chrome);
+        for (const hyy of [-dw / 2 + 0.10, 0, dw / 2 - 0.10]) {
+          this._addBox(g, 0.085, 0.11, 0.05, leafX, midY + hyy, elev + 0.30, this.mats.steelDark);
+          this._addBox(g, 0.085, 0.11, 0.05, leafX, midY + hyy, elev + dh - 0.30, this.mats.steelDark);
         }
       }
 
