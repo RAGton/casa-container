@@ -84,7 +84,7 @@ test('Cenário A + B: Projeto Zero vazio e Minha Casa Container preservam identi
   assert.equal(reloadedZero.budgetBRL, 0);
 
   assert.equal(reloadedCasa.id, projCasa.id);
-  assert.equal(reloadedCasa.data.archModel.levels[0].entities.walls.length, 20);
+  assert.equal(reloadedCasa.data.archModel.levels[0].entities.walls.length, 25);
   assert.equal(reloadedCasa.data.archModel.levels[0].entities.rooms.length, 14);
   assert.ok(reloadedCasa.data.archModel.site && reloadedCasa.data.archModel.site.lot);
   assert.ok(reloadedCasa.areaM2 > 75);
@@ -163,7 +163,7 @@ test('Cenário C: 3 projetos independentes e 2 perfis locais (criação, abertur
   const defaultList = await s2.listProjects();
   assert.equal(defaultList.length, 2);
   assert.equal((await s2.getProject(p1.id)).data.archModel.levels[0].entities.walls.length, 0);
-  assert.equal((await s2.getProject(p2.id)).data.archModel.levels[0].entities.walls.length, 20);
+  assert.equal((await s2.getProject(p2.id)).data.archModel.levels[0].entities.walls.length, 25);
 
   await s2.setActiveOwner(ownerB.id);
   const bList = await s2.listProjects();

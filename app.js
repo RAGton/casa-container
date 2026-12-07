@@ -837,7 +837,7 @@ import { Renderer3D } from './renderer3d.js?v=30';
 
       const archWarnings = [];
       const sb = state.projectQuantities && state.projectQuantities.site && state.projectQuantities.site.setbacks;
-      if (sb && !sb.insideLot) {
+      if (sb && sb.hasGeometry && sb.withinLot === false) {
         archWarnings.push('Edificação ultrapassa os limites do terreno configurado.');
       }
       if (archWarnings.length > 0) {

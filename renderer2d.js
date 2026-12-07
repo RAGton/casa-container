@@ -52,6 +52,8 @@
       this.dragState = null;
       this._lastDragMoved = false;
       this._lastRect = null;
+      this._lastLodTier = null;
+      this._rendering = false;
       this._resizeObserver = null;
       this._buildSvg();
       this._bindEvents();
@@ -220,6 +222,14 @@
       );
       const rect = this._getSvgRect();
       if (rect) this._lastRect = rect;
+
+      const P2D = root.CasaPlan2DGeometry;
+      if (P2D && this._isFreeCad() && !this._rendering && !this.dragState) {
+        const tier = P2D.computeZoomLod(this._getPxPerMeter()).tier;
+        if (this._lastLodTier && this._lastLodTier !== tier) {
+          this.render();
+        }
+      }
     }
 
     zoomBy(factor, centerClientX, centerClientY) {
@@ -1394,12 +1404,16 @@
           el('rect', { x: x + w * 0.56, y: y + 3, width: w * 0.24, height: h - 6, fill: '#e2e8f0', stroke: '#94a3b8', 'stroke-width': 0.9, rx: 1.5 }, grp);
           break;
 
-        case 'stove':
+        case 'stove': {
           el('rect', { x, y, width: w, height: h, fill: '#1e293b', stroke: '#0f172a', 'stroke-width': sw, rx: 2 }, grp);
-          for (const [bx, by] of [[-12, -16], [12, -16], [-12, 16], [12, 16]]) {
-            el('circle', { cx: bx, cy: by, r: 9, fill: 'none', stroke: '#94a3b8', 'stroke-width': 1.4 }, grp);
+          const bx = w * 0.22;
+          const by = h * 0.22;
+          const br = Math.max(4, Math.min(w, h) * 0.14);
+          for (const [cx0, cy0] of [[-bx, -by], [bx, -by], [-bx, by], [bx, by]]) {
+            el('circle', { cx: cx0, cy: cy0, r: br, fill: 'none', stroke: '#94a3b8', 'stroke-width': 1.4 }, grp);
           }
           break;
+        }
 
         case 'fridge':
           el('rect', { x, y, width: w, height: h, fill: '#cbd5e1', stroke, 'stroke-width': sw, rx: 3 }, grp);
@@ -1423,6 +1437,8 @@
           rx: 4,
         }, grp);
       }
+
+      return grp;
     }
 
     _renderStructure(g, b) {
@@ -2199,14 +2215,19 @@
 
     _drawOrientedWallDim(parent, x1, y1, x2, y2, text, opts) {
       const o = opts || {};
+      const P2D = root.CasaPlan2DGeometry;
       const mx = (x1 + x2) / 2;
       const my = (y1 + y2) / 2;
       const dx = x2 - x1;
       const dy = y2 - y1;
-      let angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
-      if (angleDeg >= 90) angleDeg -= 180;
-      else if (angleDeg < -90) angleDeg += 180;
-      const rad = (angleDeg * Math.PI) / 180;
+      const rawDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      const parentRot = Number(o.parentRotDeg) || 0;
+      // Garante que o ângulo resultante na tela nunca fique de cabeça para baixo (-90°..+90°)
+      const screenUpright = P2D
+        ? P2D.normalizeUprightAngle(rawDeg + parentRot)
+        : ((((rawDeg + parentRot) % 180) + 180) % 180 > 90 ? (((rawDeg + parentRot) % 180) + 180) % 180 - 180 : (((rawDeg + parentRot) % 180) + 180) % 180);
+      const localAngleDeg = screenUpright - parentRot;
+      const rad = (localAngleDeg * Math.PI) / 180;
       const nx = Math.sin(rad);
       const ny = -Math.cos(rad);
       const offset = Number.isFinite(o.offset) ? o.offset : 14;
@@ -2221,9 +2242,9 @@
         'font-weight': o.fontWeight || 600,
         fill: o.fill || (this.nightMode ? '#94a3b8' : '#334155'),
         stroke: o.halo || (this.nightMode ? '#0b111a' : '#f8fafc'),
-        'stroke-width': 2.5,
+        'stroke-width': 2.8,
         'paint-order': 'stroke',
-        transform: `rotate(${angleDeg.toFixed(1)} ${lx.toFixed(1)} ${ly.toFixed(1)})`,
+        transform: `rotate(${localAngleDeg.toFixed(1)} ${lx.toFixed(1)} ${ly.toFixed(1)})`,
       }, parent);
       t.textContent = text;
       return t;
@@ -2386,16 +2407,32 @@
             'pointer-events': 'none',
           }, grp);
         }
+        const P2D = root.CasaPlan2DGeometry;
+        const rotDeg = Number(ext.rotationDeg) || 0;
+        const isTallNarrow = elen > ew * 1.8 && ew < 2.2 * U;
+        // Rótulo fora da inversão da rotação; em faixas estreitas verticais alinha em -90° ao eixo longo
+        const targetLabelAngle = isTallNarrow
+          ? (P2D ? P2D.normalizeUprightAngle(rotDeg - 90) : -90)
+          : 0;
+        const localTextRot = targetLabelAngle - rotDeg;
+        const dimSuffix = (ew >= 1.8 * U && elen >= 1.8 * U)
+          ? ` (${this.formatCadLength(ext.width)}×${this.formatCadLength(ext.length)})`
+          : '';
         const tl = el('text', {
-          x: ew / 2,
-          y: elen / 2 + 3,
+          x: (ew / 2).toFixed(1),
+          y: (elen / 2).toFixed(1),
           'text-anchor': 'middle',
-          'font-size': 9.5,
+          'dominant-baseline': 'central',
+          'font-size': isTallNarrow ? 9.5 : 10,
           'font-weight': 600,
           fill: this.nightMode ? '#e2e8f0' : '#0f172a',
+          stroke: this.nightMode ? '#0b111a' : '#f8fafc',
+          'stroke-width': 2.6,
+          'paint-order': 'stroke',
           'pointer-events': 'none',
+          transform: localTextRot ? `rotate(${localTextRot.toFixed(1)} ${(ew / 2).toFixed(1)} ${(elen / 2).toFixed(1)})` : '',
         }, grp);
-        tl.textContent = `${ext.label || ext.type} (${this.formatCadLength(ext.width)}×${this.formatCadLength(ext.length)})`;
+        tl.textContent = `${ext.label || ext.type}${dimSuffix}`;
         grp.addEventListener('click', (ev) => {
           if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
           ev.stopPropagation();
@@ -2464,9 +2501,18 @@
     }
 
     _renderGenericArchModel() {
+      this._rendering = true;
+      try {
       const g = this.gScene;
       g.innerHTML = '';
       this.gMeasure = null;
+
+      const P2D = root.CasaPlan2DGeometry;
+      const pxPerMeter = this._getPxPerMeter();
+      const lod = P2D
+        ? P2D.computeZoomLod(pxPerMeter)
+        : { tier: 'building', showFurnSymbols: true, showFurnLabels: false, showRoomAreas: true, showInternalWallDims: false, showOverallDims: true, roomFontPx: 10.5, dimFontPx: 9.5 };
+      this._lastLodTier = lod.tier;
 
       const cadLayers = (this.state && this.state.cadLayers) || {};
       const showGrid = cadLayers.grid !== false;
@@ -2483,7 +2529,7 @@
       const gridMaxX = lot ? Math.max(20, Math.ceil(lot.width + 5)) : 20;
       const gridMaxY = lot ? Math.max(20, Math.ceil(lot.length + 5)) : 20;
 
-      // Grade de referência, origem (0,0), eixos e escala (não persistidos como geometria)
+      // 0. Grade de referência, origem (0,0), eixos e escala (não persistidos como geometria)
       if (showGrid) {
         const gGrid = el('g', { id: 'archGridGuide', 'pointer-events': 'none' }, g);
         const gridColorMinor = this.nightMode ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.06)';
@@ -2498,19 +2544,17 @@
           const py = m * U;
           el('line', { x1: gridMin * U, y1: py, x2: gridMaxX * U, y2: py, stroke: isMajor ? gridColorMajor : gridColorMinor, 'stroke-width': isMajor ? 1 : 0.6 }, gGrid);
         }
-        // Eixos X / Y e Origem (0,0)
         el('line', { x1: 0, y1: 0, x2: 2.0 * U, y2: 0, stroke: '#ef4444', 'stroke-width': 2 }, gGrid);
         el('line', { x1: 0, y1: 0, x2: 0, y2: 2.0 * U, stroke: '#22c55e', 'stroke-width': 2 }, gGrid);
         el('circle', { cx: 0, cy: 0, r: 4, fill: '#38bdf8', stroke: '#fff', 'stroke-width': 1.2 }, gGrid);
         const tOrig = el('text', { x: 6, y: -6, 'font-size': 10, fill: '#64748b' }, gGrid);
         tOrig.textContent = '0,0';
-        // Barra de escala (1 m)
         el('line', { x1: 0, y1: -0.6 * U, x2: 1.0 * U, y2: -0.6 * U, stroke: this.nightMode ? '#cbd5e1' : '#334155', 'stroke-width': 2 }, gGrid);
         const tScale = el('text', { x: 0.5 * U, y: -0.75 * U, 'text-anchor': 'middle', 'font-size': 10, fill: this.nightMode ? '#cbd5e1' : '#334155' }, gGrid);
         tScale.textContent = this.formatCadLength(1);
       }
 
-      // 0.5 Terreno e Implantação integrados (quando site.lot existe e camada site ativa)
+      // 1. Terreno e implantação
       if (lot && showSite) {
         this._renderGenericSite(g, site, showDims);
       }
@@ -2519,22 +2563,24 @@
       if (!lvl || !lvl.entities) return;
 
       const pl = (site && site.placement) || { x: 0, y: 0, rotationDeg: 0 };
+      const plRot = Number(pl.rotationDeg) || 0;
+      const uprightTextRot = P2D ? P2D.computeCounterRotation(plRot) : -plRot;
       const gB = el('g', {
         id: 'archBuildingGroup',
-        transform: `translate(${(Number(pl.x) || 0) * U}, ${(Number(pl.y) || 0) * U}) rotate(${Number(pl.rotationDeg) || 0})`,
+        transform: `translate(${(Number(pl.x) || 0) * U}, ${(Number(pl.y) || 0) * U}) rotate(${plRot})`,
       }, g);
 
       const isSel = (id) => Boolean(this.selectionManager && this.selectionManager.isSelected(id));
 
-      // 1. Cômodos (polígonos)
+      // 2. Pisos dos cômodos (apenas polígonos — rótulos ficam na camada 6 acima de móveis/paredes)
       const gRooms = el('g', { id: 'archRooms' }, gB);
       const roomFloorFill = (matId) => {
         const key = String(matId || '').toLowerCase();
         if (key.includes('grama') || key.includes('grass')) return this.nightMode ? '#14532d' : '#dcfce7';
         if (key.includes('madeira') || key.includes('wood') || key.includes('deck')) return this.nightMode ? '#451a03' : '#fef3c7';
-        if (key.includes('concreto') || key.includes('cimento') || key.includes('steel')) return this.nightMode ? '#1e293b' : '#cbd5e1';
-        if (key.includes('ceram') || key.includes('azulej')) return this.nightMode ? '#172554' : '#dbeafe';
-        return this.nightMode ? '#1e293b' : '#e2e8f0';
+        if (key.includes('concreto') || key.includes('cimento') || key.includes('steel')) return this.nightMode ? '#1e293b' : '#f1f5f9';
+        if (key.includes('ceram') || key.includes('azulej') || key.includes('porcel')) return this.nightMode ? '#172554' : '#f8fafc';
+        return this.nightMode ? '#1e293b' : '#f1f5f9';
       };
       for (const r of lvl.entities.rooms || []) {
         if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
@@ -2542,8 +2588,8 @@
         const poly = el('polygon', {
           points: pts,
           fill: roomFloorFill(r.floorMaterialId),
-          stroke: isSel(r.id) ? '#38bdf8' : '#94a3b8',
-          'stroke-width': isSel(r.id) ? 2.5 : 1,
+          stroke: isSel(r.id) ? '#38bdf8' : 'rgba(148,163,184,0.45)',
+          'stroke-width': isSel(r.id) ? 2.5 : 0.9,
           'data-entity-type': 'room',
           'data-entity-id': r.id,
           style: 'cursor:pointer',
@@ -2559,41 +2605,143 @@
           }
           this.render();
         });
-        const cx = (r.boundary.reduce((s, p) => s + p.x, 0) / r.boundary.length) * U;
-        const cy = (r.boundary.reduce((s, p) => s + p.y, 0) / r.boundary.length) * U;
-        const tName = el('text', { x: cx, y: cy - 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: this.nightMode ? '#f1f5f9' : '#0f172a', 'pointer-events': 'none' }, gRooms);
-        tName.textContent = r.name;
-        const tArea = el('text', { x: cx, y: cy + 12, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#64748b', 'pointer-events': 'none' }, gRooms);
-        tArea.textContent = `${Number(r.floorArea || 0).toFixed(2).replace('.', ',')} m²`;
       }
 
-      // 2. Paredes e aberturas
+      // 3. Mobiliário (biblioteca arquitetônica 2D unificada + rótulos independentes da rotação)
+      const gFurn = el('g', { id: 'archFurniture' }, gB);
+      const gFurnLabels = el('g', { id: 'archFurnitureLabels', 'pointer-events': 'none' }, gB);
+      if (showFurniture) {
+        for (const f of lvl.entities.furniture || []) {
+          const fwM = Number(f.dimensions && f.dimensions.w) || 0.8;
+          const fhM = Number(f.dimensions && f.dimensions.h) || 0.8;
+          const fx = Number(f.position && f.position.x) || 0;
+          const fy = Number(f.position && f.position.y) || 0;
+          const selected = isSel(f.id);
+          const kind = String(f.type || f.modelId || 'custom');
+
+          const grp = this._renderFurnitureItem(gFurn, {
+            id: f.id,
+            kind,
+            label: f.label || kind,
+            x: fx - fwM / 2,
+            y: fy - fhM / 2,
+            w: fwM,
+            h: fhM,
+            rot: f.rotation || 0,
+          });
+
+          if (grp) {
+            grp.setAttribute('data-entity-type', 'furniture');
+            grp.setAttribute('data-entity-id', f.id);
+            grp.style.cursor = 'pointer';
+            if (selected) {
+              const fw = fwM * U;
+              const fh = fhM * U;
+              el('rect', {
+                x: -fw / 2 - 4,
+                y: -fh / 2 - 4,
+                width: fw + 8,
+                height: fh + 8,
+                rx: 5,
+                fill: 'rgba(56, 189, 248, 0.14)',
+                stroke: '#38bdf8',
+                'stroke-width': 2.2,
+                'stroke-dasharray': '4 3',
+                'pointer-events': 'none',
+              }, grp);
+            }
+            grp.addEventListener('click', (ev) => {
+              if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
+              ev.stopPropagation();
+              if (this.selectionManager) {
+                this.selectionManager.select({ entityType: 'furniture', entityId: f.id, levelId: lvl.id }, ev.shiftKey);
+              }
+              if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+                this.callbacks.onSelectEntity('furniture', f.id);
+              }
+              this.render();
+            });
+          }
+
+          // Rótulo fora do <g> rotacionado do móvel -> NUNCA gira ou fica invertido!
+          const maxSpanPx = Math.max(fwM, fhM) * pxPerMeter;
+          if ((lod.showFurnLabels || selected) && maxSpanPx >= 36 && kind !== 'rug' && kind !== 'plant') {
+            const rawLbl = String(f.label || f.type || '');
+            const maxChars = Math.max(8, Math.floor(Math.max(fwM, fhM) * 14));
+            const shortLbl = rawLbl.length > maxChars ? rawLbl.slice(0, maxChars - 1) + '…' : rawLbl;
+            const lx = (fx * U).toFixed(1);
+            const ly = (fy * U).toFixed(1);
+            const tf = el('text', {
+              x: lx,
+              y: ly,
+              'text-anchor': 'middle',
+              'dominant-baseline': 'central',
+              'font-size': 8.5,
+              'font-weight': 600,
+              fill: this.nightMode ? '#f8fafc' : '#0f172a',
+              stroke: this.nightMode ? '#0b111a' : '#ffffff',
+              'stroke-width': 2.4,
+              'paint-order': 'stroke',
+              transform: uprightTextRot ? `rotate(${uprightTextRot.toFixed(1)} ${lx} ${ly})` : '',
+            }, gFurnLabels);
+            tf.textContent = shortLbl;
+          }
+        }
+      }
+
+      // 4. Paredes com faces geométricas calculadas e encontros em L / T
       const gWalls = el('g', { id: 'archWalls' }, gB);
       const wallMap = new Map();
-      for (const w of lvl.entities.walls || []) {
+      const walls = lvl.entities.walls || [];
+      const wallPolys = P2D ? P2D.computeWallPolygons(walls) : null;
+
+      for (let wi = 0; wi < walls.length; wi++) {
+        const w = walls[wi];
         wallMap.set(w.id, w);
+        const wp = wallPolys ? wallPolys[wi] : null;
         const sys = String(w.constructionSystemId || 'alvenaria').toLowerCase();
+        const isGlassMat = String(w.materialId || '').toLowerCase().includes('vidro');
         const wallColor = isSel(w.id)
           ? '#38bdf8'
-          : sys === 'container'
-            ? (this.nightMode ? '#94a3b8' : '#334155')
-            : sys === 'steel_frame'
-              ? (this.nightMode ? '#e2e8f0' : '#475569')
-              : (this.nightMode ? '#cbd5e1' : '#1e293b');
-        const wallStrokePx = Math.max(4, (w.thickness || 0.15) * U);
-        const wEl = el('line', {
-          x1: w.start.x * U,
-          y1: w.start.y * U,
-          x2: w.end.x * U,
-          y2: w.end.y * U,
-          stroke: wallColor,
-          'stroke-width': wallStrokePx,
-          'stroke-linecap': 'square',
-          'data-wall-id': w.id,
-          'data-entity-type': 'wall',
-          'data-entity-id': w.id,
-          style: 'cursor:pointer',
-        }, gWalls);
+          : isGlassMat
+            ? '#7dd3fc'
+            : sys === 'container'
+              ? (this.nightMode ? '#64748b' : '#334155')
+              : sys === 'steel_frame'
+                ? (this.nightMode ? '#94a3b8' : '#475569')
+                : sys === 'drywall'
+                  ? (this.nightMode ? '#475569' : '#334155')
+                  : (this.nightMode ? '#cbd5e1' : '#1e293b');
+        const strokeBorder = isSel(w.id) ? '#0284c7' : (this.nightMode ? '#0f172a' : '#0f172a');
+
+        let wEl;
+        if (wp && wp.polygon && wp.polygon.length >= 4) {
+          const ptsAttr = wp.polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' ');
+          wEl = el('polygon', {
+            points: ptsAttr,
+            fill: isGlassMat ? 'rgba(125, 211, 252, 0.55)' : wallColor,
+            stroke: strokeBorder,
+            'stroke-width': isSel(w.id) ? 1.8 : 0.9,
+            'stroke-linejoin': 'miter',
+            'data-wall-id': w.id,
+            'data-entity-type': 'wall',
+            'data-entity-id': w.id,
+            style: 'cursor:pointer',
+          }, gWalls);
+        } else {
+          wEl = el('line', {
+            x1: w.start.x * U, y1: w.start.y * U, x2: w.end.x * U, y2: w.end.y * U,
+            stroke: wallColor,
+            'stroke-width': Math.max(4, (w.thickness || 0.15) * U),
+            'stroke-linecap': 'butt',
+            'data-wall-id': w.id,
+            'data-entity-type': 'wall',
+            'data-entity-id': w.id,
+            style: 'cursor:pointer',
+          }, gWalls);
+        }
+
+        // Detalhe construtivo interno por sistema
         if (w.assemblyId !== 'wall-drywall-standard' && sys === 'container') {
           el('line', {
             x1: w.start.x * U,
@@ -2601,7 +2749,7 @@
             x2: w.end.x * U,
             y2: w.end.y * U,
             stroke: this.nightMode ? '#1e293b' : '#cbd5e1',
-            'stroke-width': Math.max(1.5, wallStrokePx * 0.45),
+            'stroke-width': Math.max(1.5, ((w.thickness || 0.10) * U) * 0.38),
             'stroke-dasharray': '6 3',
             'pointer-events': 'none',
           }, gWalls);
@@ -2611,11 +2759,12 @@
             y1: w.start.y * U,
             x2: w.end.x * U,
             y2: w.end.y * U,
-            stroke: '#94a3b8',
-            'stroke-width': Math.max(1.2, wallStrokePx * 0.35),
+            stroke: '#cbd5e1',
+            'stroke-width': Math.max(1.2, ((w.thickness || 0.10) * U) * 0.28),
             'pointer-events': 'none',
           }, gWalls);
         }
+
         if (w.assemblyId === 'wall-drywall-standard') {
           const dx = w.end.x - w.start.x;
           const dy = w.end.y - w.start.y;
@@ -2643,17 +2792,12 @@
                 fill: this.nightMode ? 'rgba(250, 204, 21, 0.24)' : 'rgba(245, 158, 11, 0.25)',
               }, gDw);
             }
-            // Faces de gesso acartonado
             el('line', { x1: 0, y1: -halfThickPx + 0.8, x2: lenPx, y2: -halfThickPx + 0.8, stroke: '#38bdf8', 'stroke-width': 1.2 }, gDw);
             el('line', { x1: 0, y1: halfThickPx - 0.8, x2: lenPx, y2: halfThickPx - 0.8, stroke: '#38bdf8', 'stroke-width': 1.2 }, gDw);
-            // Montantes reais espaçados conforme studSpacingM (e nos extremos)
             const studCount = Math.floor(lenM / spacingM) + 1;
             const studPositions = [];
-            for (let i = 0; i < studCount; i++) {
-              studPositions.push(Math.min(lenM, i * spacingM));
-            }
+            for (let i = 0; i < studCount; i++) studPositions.push(Math.min(lenM, i * spacingM));
             if (lenM - studPositions[studPositions.length - 1] > 0.08) studPositions.push(lenM);
-            // Reforços nas ombreiras das aberturas hospedadas
             for (const op of (lvl.entities.openings || []).filter((o) => o.hostWallId === w.id)) {
               const halfOp = (op.width || 0.8) / 2;
               studPositions.push(Math.max(0.02, op.position - halfOp));
@@ -2662,10 +2806,7 @@
             for (const sx of studPositions) {
               const sxPx = sx * U;
               el('line', {
-                x1: sxPx,
-                y1: -boardOffPx,
-                x2: sxPx,
-                y2: boardOffPx,
+                x1: sxPx, y1: -boardOffPx, x2: sxPx, y2: boardOffPx,
                 stroke: isSel(w.id) ? '#0ea5e9' : '#e2e8f0',
                 'stroke-width': 1.8,
               }, gDw);
@@ -2673,16 +2814,11 @@
           }
         } else if (w.assemblyId) {
           el('line', {
-            x1: w.start.x * U,
-            y1: w.start.y * U,
-            x2: w.end.x * U,
-            y2: w.end.y * U,
-            stroke: '#38bdf8',
-            'stroke-width': 1.4,
-            'stroke-dasharray': '4 3',
-            'pointer-events': 'none',
+            x1: w.start.x * U, y1: w.start.y * U, x2: w.end.x * U, y2: w.end.y * U,
+            stroke: '#38bdf8', 'stroke-width': 1.4, 'stroke-dasharray': '4 3', 'pointer-events': 'none',
           }, gWalls);
         }
+
         wEl.addEventListener('click', (ev) => {
           if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
           ev.stopPropagation();
@@ -2696,29 +2832,30 @@
         });
       }
 
+      // 5. Aberturas paramétricas vinculadas (abrir 90° com sentido correto, correr, embutir, vão livre, janela)
+      const gOpenings = el('g', { id: 'archOpenings' }, gB);
       for (const op of lvl.entities.openings || []) {
         const host = wallMap.get(op.hostWallId);
         if (!host) continue;
-        const dx = host.end.x - host.start.x;
-        const dy = host.end.y - host.start.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const ux = dx / len, uy = dy / len;
-        const nx = -uy, ny = ux;
-        const cx = host.start.x + ux * op.position;
-        const cy = host.start.y + uy * op.position;
-        const opWidthM = op.width || 0.8;
-        const half = opWidthM / 2;
-        const x1Px = (cx - ux * half) * U;
-        const y1Px = (cy - uy * half) * U;
-        const x2Px = (cx + ux * half) * U;
-        const y2Px = (cy + uy * half) * U;
-        const wallStrokePx = Math.max(5, (host.thickness || 0.15) * U + 2);
+        const og = P2D ? P2D.computeOpeningGeometry(op, host) : null;
+        if (!og) continue;
+
+        const x1Px = og.p1.x * U;
+        const y1Px = og.p1.y * U;
+        const x2Px = og.p2.x * U;
+        const y2Px = og.p2.y * U;
+        const ux = og.u.x, uy = og.u.y;
+        const nx = og.n.x, ny = og.n.y;
+        const wallStrokePx = Math.max(5, og.wallThickness * U + 2.4);
+        const halfWallPx = (og.wallThickness * U) / 2;
+        const selOp = isSel(op.id);
 
         const opGrp = el('g', {
           'data-entity-type': 'opening',
           'data-entity-id': op.id,
+          'data-opening-style': og.style,
           style: 'cursor:pointer',
-        }, gWalls);
+        }, gOpenings);
 
         // Recorte limpo na parede hospedeira
         el('line', {
@@ -2727,34 +2864,87 @@
           'stroke-width': wallStrokePx,
         }, opGrp);
 
-        if (op.type === 'door') {
-          const rPx = opWidthM * U;
-          const tipX = x1Px + nx * rPx;
-          const tipY = y1Px + ny * rPx;
-          // Folha da porta aberta 90° + arco técnico de giro
+        if (og.style === 'swing' && og.swing) {
+          const hx = og.swing.hinge.x * U;
+          const hy = og.swing.hinge.y * U;
+          const lx = og.swing.latch.x * U;
+          const ly = og.swing.latch.y * U;
+          const tx = og.swing.tip.x * U;
+          const ty = og.swing.tip.y * U;
+          const rPx = og.width * U;
+
+          // Batentes
+          for (const [bx, by] of [[x1Px, y1Px], [x2Px, y2Px]]) {
+            el('line', {
+              x1: bx - nx * halfWallPx, y1: by - ny * halfWallPx,
+              x2: bx + nx * halfWallPx, y2: by + ny * halfWallPx,
+              stroke: selOp ? '#34d399' : '#78350f',
+              'stroke-width': 2.0,
+            }, opGrp);
+          }
+          // Folha e arco 90° no quadrante correto
           el('line', {
-            x1: x1Px, y1: y1Px, x2: tipX, y2: tipY,
-            stroke: isSel(op.id) ? '#34d399' : '#d97706',
+            x1: hx, y1: hy, x2: tx, y2: ty,
+            stroke: selOp ? '#34d399' : '#b45309',
             'stroke-width': 2.2,
           }, opGrp);
           el('path', {
-            d: `M ${tipX} ${tipY} A ${rPx} ${rPx} 0 0 0 ${x2Px} ${y2Px}`,
+            d: `M ${tx.toFixed(2)} ${ty.toFixed(2)} A ${rPx.toFixed(2)} ${rPx.toFixed(2)} 0 0 ${og.swing.sweepFlag} ${lx.toFixed(2)} ${ly.toFixed(2)}`,
             fill: 'none',
-            stroke: isSel(op.id) ? '#34d399' : '#f59e0b',
-            'stroke-width': 1.1,
+            stroke: selOp ? '#34d399' : '#d97706',
+            'stroke-width': 1.0,
             'stroke-dasharray': '3 2',
+            opacity: 0.85,
+          }, opGrp);
+        } else if (og.style === 'sliding') {
+          const mxPx = (x1Px + x2Px) / 2;
+          const myPx = (y1Px + y2Px) / 2;
+          const off = Math.max(1.8, halfWallPx * 0.42);
+          // Trilho + 2 folhas paralelas deslocadas
+          el('line', { x1: x1Px, y1: y1Px, x2: x2Px, y2: y2Px, stroke: '#94a3b8', 'stroke-width': 1 }, opGrp);
+          el('line', {
+            x1: x1Px + nx * off, y1: y1Px + ny * off,
+            x2: mxPx + ux * 6 + nx * off, y2: myPx + uy * 6 + ny * off,
+            stroke: selOp ? '#34d399' : '#0284c7',
+            'stroke-width': 2.2,
+          }, opGrp);
+          el('line', {
+            x1: mxPx - ux * 6 - nx * off, y1: myPx - uy * 6 - nx * off,
+            x2: x2Px - nx * off, y2: y2Px - ny * off,
+            stroke: selOp ? '#34d399' : '#0284c7',
+            'stroke-width': 2.2,
+          }, opGrp);
+        } else if (og.style === 'pocket') {
+          const mxPx = (x1Px + x2Px) / 2;
+          const myPx = (y1Px + y2Px) / 2;
+          el('line', { x1: x1Px, y1: y1Px, x2: x2Px, y2: y2Px, stroke: '#94a3b8', 'stroke-width': 1, 'stroke-dasharray': '3 2' }, opGrp);
+          el('line', { x1: x1Px, y1: y1Px, x2: mxPx, y2: myPx, stroke: selOp ? '#34d399' : '#b45309', 'stroke-width': 2.4 }, opGrp);
+        } else if (og.style === 'open_pass') {
+          el('line', {
+            x1: x1Px + nx * halfWallPx, y1: y1Px + ny * halfWallPx,
+            x2: x2Px + nx * halfWallPx, y2: y2Px + ny * halfWallPx,
+            stroke: selOp ? '#34d399' : '#94a3b8', 'stroke-width': 1, 'stroke-dasharray': '3 3',
+          }, opGrp);
+          el('line', {
+            x1: x1Px - nx * halfWallPx, y1: y1Px - ny * halfWallPx,
+            x2: x2Px - nx * halfWallPx, y2: y2Px - ny * halfWallPx,
+            stroke: selOp ? '#34d399' : '#94a3b8', 'stroke-width': 1, 'stroke-dasharray': '3 3',
           }, opGrp);
         } else {
-          // Esquadria de janela com duplo vidro técnico
+          // Janela técnica (duplo vidro)
           el('line', {
-            x1: x1Px, y1: y1Px, x2: x2Px, y2: y2Px,
-            stroke: isSel(op.id) ? '#34d399' : '#38bdf8',
-            'stroke-width': Math.max(3, wallStrokePx * 0.55),
+            x1: x1Px + nx * halfWallPx * 0.7, y1: y1Px + ny * halfWallPx * 0.7,
+            x2: x2Px + nx * halfWallPx * 0.7, y2: y2Px + ny * halfWallPx * 0.7,
+            stroke: selOp ? '#34d399' : '#0284c7', 'stroke-width': 1.4,
+          }, opGrp);
+          el('line', {
+            x1: x1Px - nx * halfWallPx * 0.7, y1: y1Px - ny * halfWallPx * 0.7,
+            x2: x2Px - nx * halfWallPx * 0.7, y2: y2Px - ny * halfWallPx * 0.7,
+            stroke: selOp ? '#34d399' : '#0284c7', 'stroke-width': 1.4,
           }, opGrp);
           el('line', {
             x1: x1Px, y1: y1Px, x2: x2Px, y2: y2Px,
-            stroke: '#e0f2fe',
-            'stroke-width': 1.2,
+            stroke: selOp ? '#34d399' : '#7dd3fc', 'stroke-width': 2.0,
           }, opGrp);
         }
 
@@ -2771,81 +2961,125 @@
         });
       }
 
-      // Cotas automáticas das paredes (deslocadas perpendicularmente e alinhadas ao ângulo)
+      // 6. Rótulos dos cômodos ACIMA de móveis e paredes (sempre horizontais e com badge legível)
+      const gRoomLabels = el('g', { id: 'archRoomLabels', 'pointer-events': 'none' }, gB);
+      for (const r of lvl.entities.rooms || []) {
+        if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
+        let rMinX = Infinity, rMaxX = -Infinity, rMinY = Infinity, rMaxY = -Infinity;
+        for (const p of r.boundary) {
+          if (p.x < rMinX) rMinX = p.x;
+          if (p.x > rMaxX) rMaxX = p.x;
+          if (p.y < rMinY) rMinY = p.y;
+          if (p.y > rMaxY) rMaxY = p.y;
+        }
+        const rwM = rMaxX - rMinX;
+        const rhM = rMaxY - rMinY;
+        const cx = ((rMinX + rMaxX) / 2) * U;
+        const cy = ((rMinY + rMaxY) / 2) * U;
+        const labelGrp = el('g', {
+          transform: uprightTextRot ? `rotate(${uprightTextRot.toFixed(1)} ${cx.toFixed(1)} ${cy.toFixed(1)})` : '',
+        }, gRoomLabels);
+
+        const shortRoom = String(r.name || 'Ambiente').replace(/\s*\([^)]*\)/g, '').trim();
+        const fontSize = lod.tier === 'lot' ? 12 : (rwM < 2.2 ? 9.5 : 10.5);
+        const areaTxt = `${Number(r.floorArea || 0).toFixed(2).replace('.', ',')} m²`;
+        const showArea = lod.showRoomAreas && (rwM * pxPerMeter >= 55);
+        const badgeW = Math.min(Math.max(rwM * U * 0.88, 62), Math.max(shortRoom.length * fontSize * 0.58, showArea ? areaTxt.length * 6.0 : 0) + 14);
+        const badgeH = showArea ? 26 : 16;
+
+        if (lod.tier !== 'lot' || rwM >= 2.0) {
+          el('rect', {
+            x: (cx - badgeW / 2).toFixed(1),
+            y: (cy - badgeH / 2).toFixed(1),
+            width: badgeW.toFixed(1),
+            height: badgeH,
+            rx: 4,
+            fill: this.nightMode ? 'rgba(15, 23, 42, 0.78)' : 'rgba(255, 255, 255, 0.84)',
+            stroke: this.nightMode ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.12)',
+            'stroke-width': 0.8,
+          }, labelGrp);
+        }
+
+        const tName = el('text', {
+          x: cx.toFixed(1),
+          y: (showArea ? cy - 4 : cy).toFixed(1),
+          'text-anchor': 'middle',
+          'dominant-baseline': 'central',
+          'font-size': fontSize,
+          'font-weight': 700,
+          fill: this.nightMode ? '#f1f5f9' : '#0f172a',
+        }, labelGrp);
+        tName.textContent = shortRoom;
+
+        if (showArea) {
+          const tArea = el('text', {
+            x: cx.toFixed(1),
+            y: (cy + 7.5).toFixed(1),
+            'text-anchor': 'middle',
+            'dominant-baseline': 'central',
+            'font-size': 9.0,
+            'font-weight': 600,
+            fill: this.nightMode ? '#94a3b8' : '#475569',
+          }, labelGrp);
+          tArea.textContent = areaTxt;
+        }
+      }
+
+      // 7. Hierarquia de cotas (externas gerais sempre + cotas por parede em zoom detalhado)
       if (showDims) {
         const gDims = el('g', { id: 'archWallDims', 'pointer-events': 'none' }, gB);
-        for (const w of lvl.entities.walls || []) {
-          const len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
-          if (len < 0.1) continue;
-          const halfThick = Math.max(4, (w.thickness || 0.15) * U) / 2;
-          this._drawOrientedWallDim(
-            gDims,
-            w.start.x * U,
-            w.start.y * U,
-            w.end.x * U,
-            w.end.y * U,
-            this.formatCadLength(len),
-            { offset: halfThick + 12 }
-          );
-        }
-      }
-
-      // 3. Móveis
-      if (showFurniture) {
-        const gFurn = el('g', { id: 'archFurniture' }, gB);
-        for (const f of lvl.entities.furniture || []) {
-          const fw = (f.dimensions?.w || 0.8) * U;
-          const fh = (f.dimensions?.h || 0.8) * U;
-          const fx = f.position.x * U;
-          const fy = f.position.y * U;
-          const selected = isSel(f.id);
-          const grp = el('g', {
-            transform: `translate(${fx},${fy}) rotate(${f.rotation || 0})`,
-            'data-entity-type': 'furniture',
-            'data-entity-id': f.id,
-            style: 'cursor:pointer',
-          }, gFurn);
-          el('rect', {
-            x: -fw / 2,
-            y: -fh / 2,
-            width: fw,
-            height: fh,
-            rx: 3,
-            fill: selected ? 'rgba(56, 189, 248, 0.35)' : 'rgba(148, 163, 184, 0.35)',
-            stroke: selected ? '#38bdf8' : '#475569',
-            'stroke-width': selected ? 2.4 : 1.2,
-          }, grp);
-          if (selected) {
-            el('rect', {
-              x: -fw / 2 - 3,
-              y: -fh / 2 - 3,
-              width: fw + 6,
-              height: fh + 6,
-              rx: 5,
-              fill: 'none',
-              stroke: '#38bdf8',
-              'stroke-width': 1.5,
-              'stroke-dasharray': '4 3',
-              'pointer-events': 'none',
-            }, grp);
+        if (lod.showOverallDims && (walls.length > 0 || (lvl.entities.rooms && lvl.entities.rooms.length > 0))) {
+          let bMinX = Infinity, bMinY = Infinity, bMaxX = -Infinity, bMaxY = -Infinity;
+          for (const w of walls) {
+            const ht = (w.thickness || 0.15) / 2;
+            bMinX = Math.min(bMinX, w.start.x - ht, w.end.x - ht);
+            bMinY = Math.min(bMinY, w.start.y - ht, w.end.y - ht);
+            bMaxX = Math.max(bMaxX, w.start.x + ht, w.end.x + ht);
+            bMaxY = Math.max(bMaxY, w.start.y + ht, w.end.y + ht);
           }
-          const tf = el('text', { x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 9.5, fill: this.nightMode ? '#f8fafc' : '#0f172a', 'pointer-events': 'none' }, grp);
-          tf.textContent = f.label || f.type;
-          grp.addEventListener('click', (ev) => {
-            if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
-            ev.stopPropagation();
-            if (this.selectionManager) {
-              this.selectionManager.select({ entityType: 'furniture', entityId: f.id, levelId: lvl.id }, ev.shiftKey);
-            }
-            if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
-              this.callbacks.onSelectEntity('furniture', f.id);
-            }
-            this.render();
-          });
+          if (Number.isFinite(bMinX) && Number.isFinite(bMaxX) && bMaxX - bMinX > 0.2) {
+            const dimCol = this.nightMode ? '#60a5fa' : '#1d4ed8';
+            const topY = (bMinY - 0.55) * U;
+            el('line', { x1: bMinX * U, y1: topY, x2: bMaxX * U, y2: topY, stroke: dimCol, 'stroke-width': 1.5 }, gDims);
+            el('line', { x1: bMinX * U, y1: topY - 6, x2: bMinX * U, y2: bMinY * U - 4, stroke: dimCol, 'stroke-width': 0.9, opacity: 0.6 }, gDims);
+            el('line', { x1: bMaxX * U, y1: topY - 6, x2: bMaxX * U, y2: bMinY * U - 4, stroke: dimCol, 'stroke-width': 0.9, opacity: 0.6 }, gDims);
+            this._drawOrientedWallDim(
+              gDims, bMinX * U, topY, bMaxX * U, topY,
+              this.formatCadLength(bMaxX - bMinX),
+              { offset: 11, fontSize: lod.dimFontPx + 1, fontWeight: 700, fill: dimCol, parentRotDeg: plRot }
+            );
+
+            const leftX = (bMinX - 0.55) * U;
+            el('line', { x1: leftX, y1: bMinY * U, x2: leftX, y2: bMaxY * U, stroke: dimCol, 'stroke-width': 1.5 }, gDims);
+            el('line', { x1: leftX - 6, y1: bMinY * U, x2: bMinX * U - 4, y2: bMinY * U, stroke: dimCol, 'stroke-width': 0.9, opacity: 0.6 }, gDims);
+            el('line', { x1: leftX - 6, y1: bMaxY * U, x2: bMinX * U - 4, y2: bMaxY * U, stroke: dimCol, 'stroke-width': 0.9, opacity: 0.6 }, gDims);
+            this._drawOrientedWallDim(
+              gDims, leftX, bMaxY * U, leftX, bMinY * U,
+              this.formatCadLength(bMaxY - bMinY),
+              { offset: 11, fontSize: lod.dimFontPx + 1, fontWeight: 700, fill: dimCol, parentRotDeg: plRot }
+            );
+          }
+        }
+
+        if (lod.showInternalWallDims) {
+          for (const w of walls) {
+            const len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+            if (len < 0.8) continue;
+            const halfThick = Math.max(4, (w.thickness || 0.15) * U) / 2;
+            this._drawOrientedWallDim(
+              gDims,
+              w.start.x * U,
+              w.start.y * U,
+              w.end.x * U,
+              w.end.y * U,
+              this.formatCadLength(len),
+              { offset: halfThick + 11, fontSize: lod.dimFontPx, parentRotDeg: plRot }
+            );
+          }
         }
       }
 
-      // 4. Preview de desenho CAD + indicador de Snap
+      // 8. Preview de desenho CAD + indicador de Snap
       if (this.cadDraft) {
         const gDraft = el('g', { id: 'archCadDraft', 'pointer-events': 'none' }, gB);
         const s = this.cadDraft.start;
@@ -2868,7 +3102,7 @@
             h.x * U,
             h.y * U,
             `${this.formatCadLength(len)} · ${ang.toFixed(1)}°`,
-            { offset: 0.15 * U / 2 + 12, fontSize: 11, fontWeight: 700, fill: '#0284c7' }
+            { offset: 0.15 * U / 2 + 12, fontSize: 11, fontWeight: 700, fill: '#0284c7', parentRotDeg: plRot }
           );
         } else if (this.cadDraft.tool === 'room') {
           const x0 = Math.min(s.x, h.x), y0 = Math.min(s.y, h.y);
@@ -2888,9 +3122,12 @@
         }
       }
 
-      // 5. Camada Trena (no espaço do edifício #archBuildingGroup)
+      // 9. Camada Trena (no espaço do edifício #archBuildingGroup)
       this.gMeasure = el('g', { id: 'layerMeasure', 'pointer-events': 'none' }, gB);
       this._renderMeasureOverlay();
+      } finally {
+        this._rendering = false;
+      }
     }
 
     cancelDraft() {

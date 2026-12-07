@@ -1,4 +1,4 @@
-const CACHE_NAME = 'casa-container-v36';
+const CACHE_NAME = 'casa-container-v37';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const CORE_ASSETS = [
   './budget.js',
   './arch-model.js',
   './geometry/viewport-transform.js',
+  './geometry/plan2d-geometry.js',
   './construction/component-registry.js',
   './construction/assembly-engine.js',
   './construction/material-intelligence.js',

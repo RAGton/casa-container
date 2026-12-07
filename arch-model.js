@@ -169,6 +169,8 @@
     const op = {
       id: i.id || makeId(type === 'door' ? 'door' : 'win'),
       type,
+      openingStyle: i.openingStyle ? String(i.openingStyle) : (type === 'door' ? 'swing' : 'fixed'),
+      swingDir: i.swingDir ? String(i.swingDir) : null,
       position: round2(position),
       width: round2(width),
       height: round2(height),
@@ -320,6 +322,39 @@
     return best;
   }
 
+  function findBestHostWall(cx, cy, orientation, openWidth, walls) {
+    const targetIsH = orientation === 'horizontal';
+    const targetIsV = orientation === 'vertical';
+    let best = null;
+
+    for (const w of walls) {
+      const vx = w.end.x - w.start.x;
+      const vy = w.end.y - w.start.y;
+      const wLen = Math.hypot(vx, vy);
+      if (wLen < 1e-4) continue;
+      const isH = Math.abs(vx) >= Math.abs(vy);
+      if (targetIsH && !isH) continue;
+      if (targetIsV && isH) continue;
+      if (Number(openWidth) > wLen + 0.02) continue;
+
+      const res = distPointToSegment(cx, cy, w);
+      if (res.dist > 0.25) continue;
+      if (!best || res.dist < best.dist) {
+        best = { wall: w, dist: res.dist, pos: res.pos };
+      }
+    }
+    return best || findNearestWall(cx, cy, walls);
+  }
+
+  function normalizeLegacyOpeningStyle(rawType) {
+    const t = String(rawType || 'swing').toLowerCase();
+    if (t.includes('sliding')) return 'sliding';
+    if (t === 'pocket') return 'pocket';
+    if (t === 'open_pass') return 'open_pass';
+    if (t === 'wood_panel') return 'swing';
+    return 'swing';
+  }
+
   function fromLegacyV14(layout, options) {
     if (!layout || !layout.bounds) throw new Error('Layout v14 inválido para conversão.');
     const opts = options || {};
@@ -343,39 +378,78 @@
     lvl.elevation = 0.50;
     lvl.height = C.CONTAINER_H || 2.90;
 
-    // 1. Paredes externas dos dois containers e módulo Steel Frame
-    const outerWalls = [
-      { id: 'w_left_out', start: { x: b.leftX0, y: 0 }, end: { x: b.leftX0, y: 12.19 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
-      { id: 'w_left_in', start: { x: b.leftX1, y: 0 }, end: { x: b.leftX1, y: 12.19 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
-      { id: 'w_left_back', start: { x: b.leftX0, y: 0 }, end: { x: b.leftX1, y: 0 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
-      { id: 'w_left_front', start: { x: b.leftX0, y: 12.19 }, end: { x: b.leftX1, y: 12.19 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+    // 1. Paredes externas dos dois containers (eixos reais: meia espessura 0,05 m para dentro do casco)
+    //    e módulo central Steel Frame + Recepção
+    const halfOuter = (C.OUTER_WALL || 0.10) / 2;
+    const contLen = C.CONTAINER_LEN || 12.19;
+    const lOutX = round3(b.leftX0 + halfOuter);
+    const lInX = round3(b.leftX1 - halfOuter);
+    const rInX = round3(b.rightX0 + halfOuter);
+    const rOutX = round3(b.rightX1 - halfOuter);
+    const backY = round3(halfOuter);
+    const frontY = round3(contLen - halfOuter);
+    const recepY0 = b.recepY0 || b.steelY1 || contLen;
+    const recepY1 = b.recepY1 || round3(recepY0 + (C.RECEP_LEN || 1.0));
 
-      { id: 'w_right_in', start: { x: b.rightX0, y: 0 }, end: { x: b.rightX0, y: 12.19 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
-      { id: 'w_right_out', start: { x: b.rightX1, y: 0 }, end: { x: b.rightX1, y: 12.19 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
-      { id: 'w_right_back', start: { x: b.rightX0, y: 0 }, end: { x: b.rightX1, y: 0 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
-      { id: 'w_right_front', start: { x: b.rightX0, y: 12.19 }, end: { x: b.rightX1, y: 12.19 }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+    const outerWalls = [
+      { id: 'w_left_out', start: { x: lOutX, y: backY }, end: { x: lOutX, y: frontY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+      { id: 'w_left_in', start: { x: lInX, y: backY }, end: { x: lInX, y: frontY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+      { id: 'w_left_back', start: { x: lOutX, y: backY }, end: { x: lInX, y: backY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+      { id: 'w_left_front', start: { x: lOutX, y: frontY }, end: { x: lInX, y: frontY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+
+      { id: 'w_right_in', start: { x: rInX, y: backY }, end: { x: rInX, y: frontY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+      { id: 'w_right_out', start: { x: rOutX, y: backY }, end: { x: rOutX, y: frontY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+      { id: 'w_right_back', start: { x: rInX, y: backY }, end: { x: rOutX, y: backY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
+      { id: 'w_right_front', start: { x: rInX, y: frontY }, end: { x: rOutX, y: frontY }, thickness: C.OUTER_WALL, constructionSystemId: 'container', materialId: pal.container || 'container_aco' },
 
       { id: 'w_sf_back', start: { x: b.midX0, y: b.steelY0 }, end: { x: b.midX1, y: b.steelY0 }, thickness: C.OUTER_WALL, constructionSystemId: 'steel_frame', materialId: pal.paredeSF || 'steel_frame_glass' },
-      { id: 'w_sf_front', start: { x: b.midX0, y: b.recepY1 }, end: { x: b.midX1, y: b.recepY1 }, thickness: C.OUTER_WALL, constructionSystemId: 'steel_frame', materialId: pal.paredeSF || 'steel_frame_glass' },
+      { id: 'w_sf_divisoria', start: { x: b.midX0, y: b.salaSplitY }, end: { x: b.midX1, y: b.salaSplitY }, thickness: C.INNER_WALL || 0.08, constructionSystemId: 'steel_frame', materialId: pal.paredeSF || 'steel_frame_glass' },
+      { id: 'w_sf_recep_div', start: { x: b.midX0, y: recepY0 }, end: { x: b.midX1, y: recepY0 }, thickness: C.OUTER_WALL, constructionSystemId: 'steel_frame', materialId: pal.paredeSF || 'steel_frame_glass' },
+      { id: 'w_sf_recep_left', start: { x: b.midX0, y: recepY0 }, end: { x: b.midX0, y: recepY1 }, thickness: C.OUTER_WALL, constructionSystemId: 'steel_frame', materialId: pal.paredeSF || 'steel_frame_glass' },
+      { id: 'w_sf_recep_right', start: { x: b.midX1, y: recepY0 }, end: { x: b.midX1, y: recepY1 }, thickness: C.OUTER_WALL, constructionSystemId: 'steel_frame', materialId: pal.paredeSF || 'steel_frame_glass' },
+      { id: 'w_sf_front', start: { x: b.midX0, y: recepY1 }, end: { x: b.midX1, y: recepY1 }, thickness: C.OUTER_WALL, constructionSystemId: 'steel_frame', materialId: pal.paredeSF || 'steel_frame_glass' },
     ];
     for (const w of outerWalls) addWall(project, lvl.id, w);
 
-    // 2. Divisórias internas (primeira divisória vinculada à composição drywall real)
+    // 2. Divisórias internas: converter retângulo {x0, y0, x1, y1} para eixo real (sem diagonais)
     for (let idx = 0; idx < (layout.interiorWalls || []).length; idx++) {
       const iw = layout.interiorWalls[idx];
       const isFirstDrywall = idx === 0;
+      const spanX = Math.abs(iw.x1 - iw.x0);
+      const spanY = Math.abs(iw.y1 - iw.y0);
+      const isHorizontal = spanX >= spanY;
+      const start = isHorizontal
+        ? { x: round3(Math.min(iw.x0, iw.x1)), y: round3((iw.y0 + iw.y1) / 2) }
+        : { x: round3((iw.x0 + iw.x1) / 2), y: round3(Math.min(iw.y0, iw.y1)) };
+      const end = isHorizontal
+        ? { x: round3(Math.max(iw.x0, iw.x1)), y: round3((iw.y0 + iw.y1) / 2) }
+        : { x: round3((iw.x0 + iw.x1) / 2), y: round3(Math.max(iw.y0, iw.y1)) };
+      const thick = iw.thickness || round3(Math.max(0.05, isHorizontal ? spanY : spanX)) || C.INNER_WALL;
       addWall(project, lvl.id, {
         id: iw.id || `w_int_${idx + 1}`,
-        start: { x: iw.x0, y: iw.y0 },
-        end: { x: iw.x1, y: iw.y1 },
-        thickness: iw.thickness || C.INNER_WALL,
+        start,
+        end,
+        thickness: thick,
         height: C.CONTAINER_H || 2.90,
         constructionSystemId: 'drywall',
-        materialId: pal.gesso || 'drywall_branco',
+        materialId: iw.role === 'partition_glass_half' ? 'drywall_vidro' : (pal.gesso || 'drywall_branco'),
         assemblyId: isFirstDrywall ? 'wall-drywall-standard' : null,
         assemblyParams: isFirstDrywall
           ? { studProfileMm: 48, studSpacingM: 0.60, boardThicknessMm: 12.5, layersPerSide: 1, boardType: 'st', includeInsulation: true }
           : null,
+      });
+    }
+
+    // Divisória de vidro do box no Banheiro Suíte (hospeda d_box_cabine sem mismatch)
+    if (Number.isFinite(b.wetSplitX) && Number.isFinite(b.boxY0) && Number.isFinite(b.boxY1)) {
+      addWall(project, lvl.id, {
+        id: 'w_box_glass',
+        start: { x: round3(b.wetSplitX), y: round3(b.boxY0) },
+        end: { x: round3(b.wetSplitX), y: round3(b.boxY1) },
+        thickness: 0.06,
+        height: 2.10,
+        constructionSystemId: 'drywall',
+        materialId: 'vidro_box',
       });
     }
 
@@ -398,18 +472,24 @@
       roomObj.isExternal = isExternal;
     }
 
-    // 4. Portas e janelas vinculadas às paredes hospedeiras
+    // 4. Portas e janelas vinculadas às paredes hospedeiras compatíveis em orientação e limites
     for (const d of layout.doors || []) {
-      const cx = d.x !== undefined ? d.x : (d.x0 + d.x1) / 2;
+      const spanX0 = d.doorX0 !== undefined ? d.doorX0 : d.x0;
+      const spanX1 = d.doorX1 !== undefined ? d.doorX1 : d.x1;
+      const cx = d.x !== undefined ? d.x : (spanX0 + spanX1) / 2;
       const cy = d.y !== undefined ? d.y : (d.y0 + d.y1) / 2;
-      const hit = findNearestWall(cx, cy, lvl.entities.walls);
+      const width = d.w || Math.max(Math.abs((spanX1 || 0) - (spanX0 || 0)), Math.abs((d.y1 || 0) - (d.y0 || 0)), 0.8);
+      const orient = d.orientation || (d.y !== undefined ? 'horizontal' : 'vertical');
+      const hit = findBestHostWall(cx, cy, orient, width, lvl.entities.walls);
       if (hit) {
         addOpening(project, lvl.id, {
           id: d.id,
           type: 'door',
+          openingStyle: normalizeLegacyOpeningStyle(d.type),
+          swingDir: d.swingDir || null,
           hostWallId: hit.wall.id,
           position: hit.pos,
-          width: d.w || Math.max(Math.abs((d.x1 || 0) - (d.x0 || 0)), Math.abs((d.y1 || 0) - (d.y0 || 0)), 0.8),
+          width,
           height: 2.10,
           sillHeight: 0,
           label: d.label || 'Porta',
@@ -420,14 +500,17 @@
     for (const win of layout.windows || []) {
       const cx = win.x !== undefined ? win.x : (win.x0 + win.x1) / 2;
       const cy = win.y !== undefined ? win.y : (win.y0 + win.y1) / 2;
-      const hit = findNearestWall(cx, cy, lvl.entities.walls);
+      const width = win.w || Math.max(Math.abs((win.x1 || 0) - (win.x0 || 0)), Math.abs((win.y1 || 0) - (win.y0 || 0)), 1.0);
+      const orient = win.orientation || (win.y !== undefined ? 'horizontal' : 'vertical');
+      const hit = findBestHostWall(cx, cy, orient, width, lvl.entities.walls);
       if (hit) {
         addOpening(project, lvl.id, {
           id: win.id,
           type: 'window',
+          openingStyle: 'fixed',
           hostWallId: hit.wall.id,
           position: hit.pos,
-          width: win.w || Math.max(Math.abs((win.x1 || 0) - (win.x0 || 0)), Math.abs((win.y1 || 0) - (win.y0 || 0)), 1.0),
+          width,
           height: win.h || 1.10,
           sillHeight: win.sill !== undefined ? win.sill : 1.00,
           label: win.label || 'Janela',
@@ -435,19 +518,20 @@
       }
     }
 
-    // 5. Móveis (f.x/f.y na v14 representam o canto superior esquerdo; ArchModel usa o centro)
+    // 5. Móveis (f.x/f.y na v14 representam o canto superior esquerdo; ArchModel usa o centro e preserva f.kind)
     const furnList = Array.isArray(opts.furniture) && opts.furniture.length > 0 ? opts.furniture : (layout.defaultFurniture || []);
     for (const f of furnList) {
       const fw = Number(f.w) || 0.8;
       const fh = Number(f.h) || 0.8;
+      const kind = f.kind || f.type || 'custom';
       addFurniture(project, lvl.id, {
         id: f.id,
-        type: f.type,
+        type: kind,
         label: f.label,
         position: { x: round2(Number(f.x) + fw / 2), y: round2(Number(f.y) + fh / 2) },
         rotation: f.rot || 0,
         dimensions: { w: fw, h: fh },
-        modelId: f.type,
+        modelId: kind,
       });
     }
 
