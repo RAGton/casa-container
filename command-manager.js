@@ -294,6 +294,14 @@
     return { lvl, arr, entity };
   }
 
+  function round3(n) {
+    return Math.round(Number(n) * 1000) / 1000;
+  }
+
+  function resolveWallGeometry(ref) {
+    return ref || root.CasaWallGeometry || (typeof require === 'function' ? (() => { try { return require('./geometry/wall-geometry.js'); } catch (_) { return null; } })() : null);
+  }
+
   function createMoveEntityCommand(project, selectionManager, delta) {
     const refs = selectionManager ? selectionManager.getSelected() : [];
     const dx = Number(delta && delta.dx) || 0;
@@ -305,18 +313,18 @@
         for (const r of refs) {
           const { entity } = findEntityRecord(project, r);
           if (r.entityType === 'wall') {
-            entity.start.x = Math.round((entity.start.x + dx) * 100) / 100;
-            entity.start.y = Math.round((entity.start.y + dy) * 100) / 100;
-            entity.end.x = Math.round((entity.end.x + dx) * 100) / 100;
-            entity.end.y = Math.round((entity.end.y + dy) * 100) / 100;
+            entity.start.x = round3(entity.start.x + dx);
+            entity.start.y = round3(entity.start.y + dy);
+            entity.end.x = round3(entity.end.x + dx);
+            entity.end.y = round3(entity.end.y + dy);
           } else if (r.entityType === 'room') {
             for (const p of entity.boundary) {
-              p.x = Math.round((p.x + dx) * 100) / 100;
-              p.y = Math.round((p.y + dy) * 100) / 100;
+              p.x = round3(p.x + dx);
+              p.y = round3(p.y + dy);
             }
           } else if (r.entityType === 'furniture') {
-            entity.position.x = Math.round((entity.position.x + dx) * 100) / 100;
-            entity.position.y = Math.round((entity.position.y + dy) * 100) / 100;
+            entity.position.x = round3(entity.position.x + dx);
+            entity.position.y = round3(entity.position.y + dy);
           } else if (r.entityType === 'opening') {
             entity.position = Math.round(Math.max(0.1, entity.position + dx) * 100) / 100;
           }
@@ -326,18 +334,18 @@
         for (const r of refs) {
           const { entity } = findEntityRecord(project, r);
           if (r.entityType === 'wall') {
-            entity.start.x = Math.round((entity.start.x - dx) * 100) / 100;
-            entity.start.y = Math.round((entity.start.y - dy) * 100) / 100;
-            entity.end.x = Math.round((entity.end.x - dx) * 100) / 100;
-            entity.end.y = Math.round((entity.end.y - dy) * 100) / 100;
+            entity.start.x = round3(entity.start.x - dx);
+            entity.start.y = round3(entity.start.y - dy);
+            entity.end.x = round3(entity.end.x - dx);
+            entity.end.y = round3(entity.end.y - dy);
           } else if (r.entityType === 'room') {
             for (const p of entity.boundary) {
-              p.x = Math.round((p.x - dx) * 100) / 100;
-              p.y = Math.round((p.y - dy) * 100) / 100;
+              p.x = round3(p.x - dx);
+              p.y = round3(p.y - dy);
             }
           } else if (r.entityType === 'furniture') {
-            entity.position.x = Math.round((entity.position.x - dx) * 100) / 100;
-            entity.position.y = Math.round((entity.position.y - dy) * 100) / 100;
+            entity.position.x = round3(entity.position.x - dx);
+            entity.position.y = round3(entity.position.y - dy);
           } else if (r.entityType === 'opening') {
             entity.position = Math.round(Math.max(0.1, entity.position - dx) * 100) / 100;
           }
@@ -347,7 +355,7 @@
   }
 
   function createResizeEntityCommand(project, ref, newDims, CasaArchModelRef) {
-    const Arch = CasaArchModelRef || root.CasaArchModel;
+    const Arch = resolveArchModel(CasaArchModelRef);
     const { lvl, entity } = findEntityRecord(project, ref);
     const prevSnapshot = JSON.parse(JSON.stringify(entity));
 
@@ -357,15 +365,37 @@
       execute() {
         if (ref.entityType === 'wall') {
           if (newDims.length !== undefined) {
-            const targetLen = Math.max(0.1, Number(newDims.length));
+            const targetLen = Math.max(0.05, Number(newDims.length));
             const dx = entity.end.x - entity.start.x;
             const dy = entity.end.y - entity.start.y;
             const curLen = Math.hypot(dx, dy) || 1;
-            entity.end.x = Math.round((entity.start.x + (dx / curLen) * targetLen) * 100) / 100;
-            entity.end.y = Math.round((entity.start.y + (dy / curLen) * targetLen) * 100) / 100;
+            const nextEnd = {
+              x: round3(entity.start.x + (dx / curLen) * targetLen),
+              y: round3(entity.start.y + (dy / curLen) * targetLen),
+            };
+            const prevEnd = { x: entity.end.x, y: entity.end.y };
+            entity.end.x = nextEnd.x;
+            entity.end.y = nextEnd.y;
+            if (Arch && typeof Arch.validateOpeningPlacement === 'function') {
+              for (const op of (lvl.entities.openings || []).filter((o) => o.hostWallId === entity.id)) {
+                const chk = Arch.validateOpeningPlacement(lvl, op, op.id);
+                if (!chk.ok) {
+                  entity.end.x = prevEnd.x;
+                  entity.end.y = prevEnd.y;
+                  throw new Error(`Comprimento incompatível com abertura "${op.label || op.id}": ${chk.error}`);
+                }
+              }
+            }
           }
-          if (newDims.thickness !== undefined) entity.thickness = Math.max(0.05, Number(newDims.thickness));
-          if (newDims.height !== undefined) entity.height = Math.max(0.5, Number(newDims.height));
+          if (newDims.thickness !== undefined) entity.thickness = round3(Math.max(0.05, Number(newDims.thickness)));
+          if (newDims.height !== undefined) entity.height = round3(Math.max(0.5, Number(newDims.height)));
+          if (newDims.elevation !== undefined && Number.isFinite(Number(newDims.elevation))) {
+            entity.elevation = round3(Number(newDims.elevation));
+          }
+          if (newDims.alignment !== undefined) {
+            const a = String(newDims.alignment).toLowerCase();
+            if (a === 'center' || a === 'interior' || a === 'exterior') entity.alignment = a;
+          }
         } else if (ref.entityType === 'opening') {
           const candidate = Object.assign({}, entity, newDims);
           if (Arch && typeof Arch.validateOpeningPlacement === 'function') {
@@ -387,12 +417,16 @@
   function createUpdateEntityCommand(project, ref, patch) {
     const { lvl, entity } = findEntityRecord(project, ref);
     const prevSnapshot = JSON.parse(JSON.stringify(entity));
+    const ALLOWED_NEW_WALL_KEYS = new Set(['elevation', 'alignment', 'finishInteriorId', 'finishExteriorId', 'structural']);
     return {
       type: 'update_entity',
       description: `Atualizar ${ref.entityType}`,
       execute() {
         for (const k of Object.keys(patch || {})) {
-          if (k !== 'id' && k in entity) entity[k] = patch[k];
+          if (k === 'id') continue;
+          if (k in entity || (ref.entityType === 'wall' && ALLOWED_NEW_WALL_KEYS.has(k))) {
+            entity[k] = patch[k] && typeof patch[k] === 'object' ? JSON.parse(JSON.stringify(patch[k])) : patch[k];
+          }
         }
         if (ref.entityType === 'room' && root.CasaArchModel) {
           root.CasaArchModel.recalculateRoomsMetrics(lvl);
@@ -449,30 +483,40 @@
     };
   }
 
-  function createSplitWallCommand(project, levelId, wallId, splitPoint, CasaArchModelRef) {
-    const Arch = CasaArchModelRef || root.CasaArchModel;
+  function createSplitWallCommand(project, levelId, wallId, splitPoint, CasaArchModelRef, CasaWallGeometryRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    const WG = resolveWallGeometry(CasaWallGeometryRef);
     const lvl = resolveLevel(project, levelId);
     const origWall = lvl.entities.walls.find((w) => w.id === wallId);
     if (!origWall) throw new Error(`Parede não encontrada: ${wallId}`);
     const origSnapshot = JSON.parse(JSON.stringify(origWall));
     const origOpenings = lvl.entities.openings.filter((o) => o.hostWallId === wallId).map((o) => JSON.parse(JSON.stringify(o)));
 
-    const wA = Arch.createWall({
-      start: origWall.start,
-      end: splitPoint,
+    let segA = { start: origWall.start, end: splitPoint };
+    let segB = { start: splitPoint, end: origWall.end };
+    let openingUpdates = null;
+    if (WG && typeof WG.computeSplitGeometry === 'function') {
+      const sp = WG.computeSplitGeometry(origWall, splitPoint, origOpenings);
+      segA = sp.segA;
+      segB = sp.segB;
+      openingUpdates = sp.openingUpdates;
+    }
+
+    const baseProps = {
       thickness: origWall.thickness,
       height: origWall.height,
+      elevation: origWall.elevation || 0,
+      alignment: origWall.alignment || 'center',
       constructionSystemId: origWall.constructionSystemId,
       materialId: origWall.materialId,
-    });
-    const wB = Arch.createWall({
-      start: splitPoint,
-      end: origWall.end,
-      thickness: origWall.thickness,
-      height: origWall.height,
-      constructionSystemId: origWall.constructionSystemId,
-      materialId: origWall.materialId,
-    });
+      finishInteriorId: origWall.finishInteriorId || null,
+      finishExteriorId: origWall.finishExteriorId || null,
+      structural: origWall.structural || null,
+      assemblyId: origWall.assemblyId || null,
+      assemblyParams: origWall.assemblyParams || null,
+    };
+    const wA = Arch.createWall(Object.assign({}, baseProps, segA));
+    const wB = Arch.createWall(Object.assign({}, baseProps, segB));
     const lenA = Math.hypot(wA.end.x - wA.start.x, wA.end.y - wA.start.y);
 
     return {
@@ -482,13 +526,18 @@
         lvl.entities.walls = lvl.entities.walls.filter((w) => w.id !== wallId);
         lvl.entities.walls.push(wA, wB);
         for (const op of lvl.entities.openings) {
-          if (op.hostWallId === wallId) {
-            if (op.position <= lenA) {
-              op.hostWallId = wA.id;
-            } else {
-              op.hostWallId = wB.id;
-              op.position = Math.round((op.position - lenA) * 100) / 100;
+          if (op.hostWallId !== wallId) continue;
+          if (openingUpdates) {
+            const upd = openingUpdates.find((u) => u.id === op.id);
+            if (upd) {
+              op.hostWallId = upd.target === 'A' ? wA.id : wB.id;
+              op.position = upd.newPosition;
             }
+          } else if (op.position <= lenA) {
+            op.hostWallId = wA.id;
+          } else {
+            op.hostWallId = wB.id;
+            op.position = Math.round((op.position - lenA) * 100) / 100;
           }
         }
       },
@@ -502,8 +551,9 @@
     };
   }
 
-  function createMergeWallsCommand(project, levelId, wallIdA, wallIdB, CasaArchModelRef) {
-    const Arch = CasaArchModelRef || root.CasaArchModel;
+  function createMergeWallsCommand(project, levelId, wallIdA, wallIdB, CasaArchModelRef, CasaWallGeometryRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    const WG = resolveWallGeometry(CasaWallGeometryRef);
     const lvl = resolveLevel(project, levelId);
     const wA = lvl.entities.walls.find((w) => w.id === wallIdA);
     const wB = lvl.entities.walls.find((w) => w.id === wallIdB);
@@ -514,14 +564,31 @@
       .filter((o) => o.hostWallId === wallIdA || o.hostWallId === wallIdB)
       .map((o) => JSON.parse(JSON.stringify(o)));
 
+    let start = wA.start;
+    let end = wB.end;
+    let openingUpdates = null;
+    if (WG && typeof WG.computeMergeGeometry === 'function') {
+      const mg = WG.computeMergeGeometry(wA, wB, origOpenings);
+      start = mg.start;
+      end = mg.end;
+      openingUpdates = mg.openingUpdates;
+    }
+
     const lenA = Math.hypot(wA.end.x - wA.start.x, wA.end.y - wA.start.y);
     const merged = Arch.createWall({
-      start: wA.start,
-      end: wB.end,
+      start,
+      end,
       thickness: wA.thickness,
       height: wA.height,
+      elevation: wA.elevation || 0,
+      alignment: wA.alignment || 'center',
       constructionSystemId: wA.constructionSystemId,
       materialId: wA.materialId,
+      finishInteriorId: wA.finishInteriorId || null,
+      finishExteriorId: wA.finishExteriorId || null,
+      structural: wA.structural || null,
+      assemblyId: wA.assemblyId || null,
+      assemblyParams: wA.assemblyParams || null,
     });
 
     return {
@@ -531,7 +598,12 @@
         lvl.entities.walls = lvl.entities.walls.filter((w) => w.id !== wallIdA && w.id !== wallIdB);
         lvl.entities.walls.push(merged);
         for (const op of lvl.entities.openings) {
-          if (op.hostWallId === wallIdA) {
+          if (op.hostWallId !== wallIdA && op.hostWallId !== wallIdB) continue;
+          if (openingUpdates) {
+            const upd = openingUpdates.find((u) => u.id === op.id);
+            op.hostWallId = merged.id;
+            if (upd) op.position = upd.newPosition;
+          } else if (op.hostWallId === wallIdA) {
             op.hostWallId = merged.id;
           } else if (op.hostWallId === wallIdB) {
             op.hostWallId = merged.id;
@@ -546,6 +618,78 @@
         for (const op of origOpenings) lvl.entities.openings.push(JSON.parse(JSON.stringify(op)));
       },
       mergedWall: merged,
+    };
+  }
+
+  function createRotateWallCommand(project, levelId, wallId, angleDeg, pivot, CasaWallGeometryRef) {
+    const WG = resolveWallGeometry(CasaWallGeometryRef);
+    const lvl = resolveLevel(project, levelId);
+    const wall = (lvl.entities.walls || []).find((w) => w.id === wallId);
+    if (!wall) throw new Error(`Parede não encontrada: ${wallId}`);
+    if (!WG || typeof WG.computeRotateWallGeometry !== 'function') {
+      throw new Error('CasaWallGeometry indisponível para rotação.');
+    }
+    const prevStart = { x: wall.start.x, y: wall.start.y };
+    const prevEnd = { x: wall.end.x, y: wall.end.y };
+    const rot = WG.computeRotateWallGeometry(wall, angleDeg, pivot);
+    return {
+      type: 'rotate_wall',
+      description: `Rotacionar parede (${Number(angleDeg).toFixed(1)}°)`,
+      execute() {
+        wall.start.x = rot.start.x;
+        wall.start.y = rot.start.y;
+        wall.end.x = rot.end.x;
+        wall.end.y = rot.end.y;
+      },
+      undo() {
+        wall.start.x = prevStart.x;
+        wall.start.y = prevStart.y;
+        wall.end.x = prevEnd.x;
+        wall.end.y = prevEnd.y;
+      },
+      rotatedGeometry: rot,
+    };
+  }
+
+  function createTrimExtendWallCommand(project, levelId, targetWallId, boundaryWallId, clickPoint, mode, CasaArchModelRef, CasaWallGeometryRef) {
+    const WG = resolveWallGeometry(CasaWallGeometryRef);
+    const lvl = resolveLevel(project, levelId);
+    const target = (lvl.entities.walls || []).find((w) => w.id === targetWallId);
+    const boundary = (lvl.entities.walls || []).find((w) => w.id === boundaryWallId);
+    if (!target || !boundary) throw new Error('Parede alvo ou parede limite não encontrada.');
+    if (!WG || typeof WG.computeTrimExtendGeometry !== 'function') {
+      throw new Error('CasaWallGeometry indisponível para aparar/estender.');
+    }
+    const hostOpenings = (lvl.entities.openings || []).filter((o) => o.hostWallId === targetWallId);
+    const prevStart = { x: target.start.x, y: target.start.y };
+    const prevEnd = { x: target.end.x, y: target.end.y };
+    const prevOpPos = new Map(hostOpenings.map((o) => [o.id, o.position]));
+
+    const te = WG.computeTrimExtendGeometry(target, boundary, clickPoint, mode, hostOpenings);
+    return {
+      type: te.mode === 'trim' ? 'trim_wall' : 'extend_wall',
+      description: te.mode === 'trim' ? 'Aparar parede' : 'Estender parede',
+      execute() {
+        target.start.x = te.start.x;
+        target.start.y = te.start.y;
+        target.end.x = te.end.x;
+        target.end.y = te.end.y;
+        for (const upd of te.openingUpdates) {
+          const op = (lvl.entities.openings || []).find((o) => o.id === upd.id);
+          if (op) op.position = upd.newPosition;
+        }
+      },
+      undo() {
+        target.start.x = prevStart.x;
+        target.start.y = prevStart.y;
+        target.end.x = prevEnd.x;
+        target.end.y = prevEnd.y;
+        for (const [opId, pos] of prevOpPos.entries()) {
+          const op = (lvl.entities.openings || []).find((o) => o.id === opId);
+          if (op) op.position = pos;
+        }
+      },
+      trimExtendResult: te,
     };
   }
 
@@ -715,6 +859,12 @@
           wall.constructionSystemId = 'container';
         } else if (assemblyId === 'wall-wood-frame') {
           wall.constructionSystemId = 'madeira';
+        } else if (assemblyId === 'wall-concrete-cast') {
+          wall.constructionSystemId = 'concreto';
+        } else if (assemblyId === 'wall-glass-partition') {
+          wall.constructionSystemId = 'vidro';
+        } else if (assemblyId === 'wall-custom-parametric') {
+          wall.constructionSystemId = 'personalizado';
         }
         if (m.materialId) {
           wall.materialId = m.materialId;
@@ -747,6 +897,8 @@
     createDuplicateEntityCommand,
     createSplitWallCommand,
     createMergeWallsCommand,
+    createRotateWallCommand,
+    createTrimExtendWallCommand,
     createSetMaterialCommand,
     createSetWallAssemblyCommand,
     createSetSiteCommand,

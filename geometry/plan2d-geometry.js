@@ -151,8 +151,14 @@
 
   /**
    * Calcula polígonos reais das paredes (faces esquerda e direita + encontros L/T).
+   * Delega para CasaWallGeometry (fonte geométrica única) quando disponível.
    */
-  function computeWallPolygons(walls) {
+  function computeWallPolygons(walls, tol) {
+    const gObj = typeof globalThis !== 'undefined' ? globalThis : null;
+    const WG = (gObj && gObj.CasaWallGeometry) || (typeof require === 'function' ? (() => { try { return require('./wall-geometry.js'); } catch (_) { return null; } })() : null);
+    if (WG && typeof WG.computeWallPolygons === 'function') {
+      return WG.computeWallPolygons(walls, tol);
+    }
     const bases = [];
     for (const w of walls || []) {
       const b = computeWallBasis(w);
@@ -202,8 +208,13 @@
    */
   function computeOpeningGeometry(opening, hostWall) {
     if (!opening || !hostWall) return null;
-    const dx = Number(hostWall.end.x) - Number(hostWall.start.x);
-    const dy = Number(hostWall.end.y) - Number(hostWall.start.y);
+    const gObj = typeof globalThis !== 'undefined' ? globalThis : null;
+    const WG = (gObj && gObj.CasaWallGeometry) || (typeof require === 'function' ? (() => { try { return require('./wall-geometry.js'); } catch (_) { return null; } })() : null);
+    const basis = WG && typeof WG.computeWallBasis === 'function' ? WG.computeWallBasis(hostWall) : null;
+    const sPt = basis ? basis.centerStart : hostWall.start;
+    const ePt = basis ? basis.centerEnd : hostWall.end;
+    const dx = Number(ePt.x) - Number(sPt.x);
+    const dy = Number(ePt.y) - Number(sPt.y);
     const wallLen = Math.hypot(dx, dy);
     if (wallLen < 1e-6) return null;
 
@@ -214,8 +225,8 @@
     const width = Number(opening.width) > 0 ? Number(opening.width) : (opening.type === 'window' ? 1.2 : 0.8);
     const pos = Math.max(width / 2, Math.min(wallLen - width / 2, Number(opening.position) || wallLen / 2));
     const half = width / 2;
-    const cx = Number(hostWall.start.x) + ux * pos;
-    const cy = Number(hostWall.start.y) + uy * pos;
+    const cx = Number(sPt.x) + ux * pos;
+    const cy = Number(sPt.y) + uy * pos;
     const p1 = { x: round3(cx - ux * half), y: round3(cy - uy * half) };
     const p2 = { x: round3(cx + ux * half), y: round3(cy + uy * half) };
     const style = normalizeOpeningStyle(opening);

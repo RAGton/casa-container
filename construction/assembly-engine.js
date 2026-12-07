@@ -147,6 +147,15 @@
     if (key === 'madeira' || key === 'wood_frame' || key === 'wood-frame' || key === 'wood') {
       return 'wall-wood-frame';
     }
+    if (key === 'concreto' || key === 'concrete') {
+      return 'wall-concrete-cast';
+    }
+    if (key === 'vidro' || key === 'glass') {
+      return 'wall-glass-partition';
+    }
+    if (key === 'personalizado' || key === 'custom') {
+      return 'wall-custom-parametric';
+    }
     if (key === 'alvenaria' || key === 'alvenaria_convencional' || key === 'alvenaria_estrutural' || key === 'masonry') {
       return 'wall-masonry-ceramic';
     }
@@ -495,6 +504,96 @@
               pbrMaterialId: 'madeira',
               computedThicknessM,
               params,
+              layers: layers.map((l) => ({
+                ...l,
+                component: this.componentRegistry ? this.componentRegistry.get(l.componentId) : null,
+              })),
+            };
+          },
+        });
+
+        this.registerAssemblyType({
+          id: 'wall-concrete-cast',
+          elementType: 'wall',
+          name: 'Parede de Concreto Armado Moldado',
+          description: 'Parede portante em concreto armado FCK 25 MPa com armadura CA-50.',
+          defaultParams: { wallThicknessMm: 140, steelRatioKgPerM2: 12 },
+          resolve: (rawParams) => {
+            const p = rawParams || {};
+            const thickMm = Number(p.wallThicknessMm) > 0 ? Number(p.wallThicknessMm) : 140;
+            const thickM = round3(thickMm / 1000);
+            const layers = [
+              { role: 'concreto_estrutural', componentId: 'conc-usinado-fck25-m3', thicknessMm: thickMm, volumePerM2: thickM, wastePct: 0.05 },
+              { role: 'armadura_aco', componentId: 'conc-arma-aco-ca50-kg', kgPerM2: Number(p.steelRatioKgPerM2) > 0 ? Number(p.steelRatioKgPerM2) : 12, thicknessMm: 0, wastePct: 0.08 },
+            ];
+            return {
+              schemaVersion: SCHEMA_VERSION,
+              assemblyId: 'wall-concrete-cast',
+              elementType: 'wall',
+              name: `Parede Concreto Armado ${thickMm}mm`,
+              constructionSystemId: 'concreto',
+              pbrMaterialId: 'concreto-aparente',
+              computedThicknessM: thickM,
+              params: { wallThicknessMm: thickMm, steelRatioKgPerM2: Number(p.steelRatioKgPerM2) || 12 },
+              layers: layers.map((l) => ({
+                ...l,
+                component: this.componentRegistry ? this.componentRegistry.get(l.componentId) : null,
+              })),
+            };
+          },
+        });
+
+        this.registerAssemblyType({
+          id: 'wall-glass-partition',
+          elementType: 'wall',
+          name: 'Divisória Estrutural em Vidro Temperado 10 mm',
+          description: 'Painel de vidro temperado 10 mm encaixilhado em perfil U de alumínio superior/inferior.',
+          defaultParams: { glassThicknessMm: 10 },
+          resolve: (rawParams) => {
+            const p = rawParams || {};
+            const glassMm = Number(p.glassThicknessMm) > 0 ? Number(p.glassThicknessMm) : 10;
+            const layers = [
+              { role: 'painel_vidro', componentId: 'vid-temperado-10mm-m2', sideCount: 1, thicknessMm: glassMm, wastePct: 0.02 },
+              { role: 'estrutura_guias', componentId: 'vid-perfil-aluminio-m', thicknessMm: 25, wastePct: 0.05 },
+            ];
+            return {
+              schemaVersion: SCHEMA_VERSION,
+              assemblyId: 'wall-glass-partition',
+              elementType: 'wall',
+              name: `Divisória Vidro Temperado ${glassMm}mm`,
+              constructionSystemId: 'vidro',
+              pbrMaterialId: 'vidro-transparente',
+              computedThicknessM: round3(Math.max(0.05, (glassMm + 40) / 1000)),
+              params: { glassThicknessMm: glassMm },
+              layers: layers.map((l) => ({
+                ...l,
+                component: this.componentRegistry ? this.componentRegistry.get(l.componentId) : null,
+              })),
+            };
+          },
+        });
+
+        this.registerAssemblyType({
+          id: 'wall-custom-parametric',
+          elementType: 'wall',
+          name: 'Sistema Construtivo Personalizado',
+          description: 'Composição personalizada com espessura paramétrica e camada configurável.',
+          defaultParams: { thicknessMm: 150 },
+          resolve: (rawParams) => {
+            const p = rawParams || {};
+            const thickMm = Number(p.thicknessMm) > 0 ? Number(p.thicknessMm) : 150;
+            const layers = [
+              { role: 'vedacao_bloco', componentId: 'alv-bloco-ceramico-14', thicknessMm: thickMm, wastePct: 0.05 },
+            ];
+            return {
+              schemaVersion: SCHEMA_VERSION,
+              assemblyId: 'wall-custom-parametric',
+              elementType: 'wall',
+              name: `Parede Personalizada (${thickMm}mm)`,
+              constructionSystemId: 'personalizado',
+              pbrMaterialId: 'reboco_branco',
+              computedThicknessM: round3(thickMm / 1000),
+              params: { thicknessMm: thickMm },
               layers: layers.map((l) => ({
                 ...l,
                 component: this.componentRegistry ? this.componentRegistry.get(l.componentId) : null,

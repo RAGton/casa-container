@@ -132,7 +132,7 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v6"/><path d="M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>
             <span>Nav.</span>
           </button>
-          <button class="cad-tool-btn" data-cad-tool="move" title="Mover seleção (G) — Em breve" disabled>
+          <button class="cad-tool-btn" data-cad-tool="move" title="Mover seleção (G)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="M12 2v20"/></svg>
             <span>Mover</span>
           </button>
@@ -166,11 +166,11 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 8.7 8.7 21.3a1 1 0 0 1-1.4 0l-4.6-4.6a1 1 0 0 1 0-1.4L15.3 2.7a1 1 0 0 1 1.4 0l4.6 4.6a1 1 0 0 1 0 1.4Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/><path d="m4.5 13.5 2 2"/></svg>
             <span>Trena</span>
           </button>
-          <button class="cad-tool-btn" data-cad-tool="dimension" title="Cotas associativas (C) — Em breve" disabled>
+          <button class="cad-tool-btn hidden" data-cad-tool="dimension" title="Cotas associativas (C)" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7v10"/><path d="M20 7v10"/><path d="M4 12h16"/><path d="m7 9-3 3 3 3"/><path d="m17 9 3 3-3 3"/></svg>
             <span>Cotas</span>
           </button>
-          <button class="cad-tool-btn" data-cad-tool="split" title="Dividir parede (S) — Em breve" disabled>
+          <button class="cad-tool-btn" data-cad-tool="split" title="Dividir parede (S)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M20 4 8.12 15.88"/><path d="M14.47 14.48 20 20"/><path d="M8.12 8.12 12 12"/></svg>
             <span>Dividir</span>
           </button>
@@ -471,13 +471,54 @@
           </div>
 
           <div class="cad-params-grid" data-param-tools="wall">
+            <label class="cad-span-2"><span>Modo de Criação</span>
+              <select id="selCadWallMode">
+                <option value="two_points">Dois pontos</option>
+                <option value="continuous">Contínua (cadeia)</option>
+                <option value="length_angle">Comprimento + Ângulo</option>
+                <option value="rectangle">Retangular (4 paredes)</option>
+                <option value="parallel_offset">Paralela por Offset</option>
+                <option value="continue_wall">Continuar parede</option>
+              </select>
+            </label>
             <label><span>Espessura (m)</span><input id="inpCadWallThick" type="number" step="0.01" min="0.05" max="1" value="0.15" /></label>
-            <label><span>Altura (m)</span><input id="inpCadWallHeight" type="number" step="0.10" min="1.0" max="6.0" value="2.90" /></label>
+            <label><span>Altura (m)</span><input id="inpCadWallHeight" type="number" step="0.10" min="0.5" max="6.0" value="2.90" /></label>
+            <label><span>Elevação (m)</span><input id="inpCadWallElev" type="number" step="0.05" min="-2" max="10" value="0.00" /></label>
+            <label><span>Alinhamento</span>
+              <select id="selCadWallAlign">
+                <option value="center">Centro</option>
+                <option value="interior">Face Interna</option>
+                <option value="exterior">Face Externa</option>
+              </select>
+            </label>
+            <label class="cad-span-2"><span>Sistema Construtivo</span>
+              <select id="selCadWallSystem">
+                <option value="alvenaria">Alvenaria</option>
+                <option value="drywall">Drywall</option>
+                <option value="steel_frame">Steel Frame</option>
+                <option value="container">Container</option>
+                <option value="concreto">Concreto</option>
+                <option value="madeira">Madeira</option>
+                <option value="vidro">Vidro</option>
+                <option value="personalizado">Personalizado</option>
+              </select>
+            </label>
+            <label><span>Ângulo (°)</span><input id="inpCadWallAngle" type="number" step="1" min="-360" max="360" placeholder="Livre" /></label>
+            <label><span>Offset (m)</span><input id="inpCadWallOffset" type="number" step="0.05" min="0.05" max="20" value="1.00" /></label>
           </div>
           <div class="cad-inline-row" data-param-tools="wall">
-            <input id="inpCadWallLen" type="number" step="0.05" min="0.10" max="50" placeholder="Comprimento rápido (m)" />
-            <button id="btnApplyWallLen" class="mini-btn">Aplicar</button>
+            <input id="inpCadWallLen" type="number" step="0.05" min="0.05" max="100" placeholder="Comprimento (m)" />
+            <button id="btnApplyWallLen" class="mini-btn" type="button">Confirmar</button>
           </div>
+          <div class="cad-inline-row" data-param-tools="wall select split trim extend" style="gap:4px;margin-top:6px">
+            <button id="btnWallToolTrim" class="mini-btn" type="button" title="Aparar parede contra limite" style="flex:1">Aparar</button>
+            <button id="btnWallToolExtend" class="mini-btn" type="button" title="Estender parede até limite" style="flex:1">Estender</button>
+            <button id="btnWallMergeSelected" class="mini-btn" type="button" title="Unir 2 paredes colineares selecionadas (Ctrl+Clique)" style="flex:1">Unir</button>
+          </div>
+          <p class="cad-params-hint muted" data-param-tools="move">Selecione uma ou mais entidades e clique dois pontos na planta para mover (G). Esc cancela.</p>
+          <p class="cad-params-hint muted" data-param-tools="split">Passe sobre uma parede e clique no ponto de corte para dividir em 2 segmentos (S).</p>
+          <p class="cad-params-hint muted" data-param-tools="trim">Clique na parede limite e depois no trecho da parede que deseja aparar.</p>
+          <p class="cad-params-hint muted" data-param-tools="extend">Clique na parede limite e depois na parede a estender até ela.</p>
 
           <div class="cad-params-grid" data-param-tools="door window">
             <label><span>Largura (m)</span><input id="inpCadOpenWidth" type="number" step="0.05" min="0.40" max="4.0" value="0.90" /></label>
@@ -816,26 +857,27 @@
 
   <script src="data.js?v=24"></script>
   <script src="budget.js?v=24"></script>
-  <script src="arch-model.js?v=4"></script>
-  <script src="construction/component-registry.js?v=3"></script>
-  <script src="construction/assembly-engine.js?v=3"></script>
-  <script src="engineering/quantity-engine.js?v=3"></script>
+  <script src="geometry/wall-geometry.js?v=1"></script>
+  <script src="arch-model.js?v=5"></script>
+  <script src="construction/component-registry.js?v=4"></script>
+  <script src="construction/assembly-engine.js?v=4"></script>
+  <script src="engineering/quantity-engine.js?v=4"></script>
   <script src="engineering/cost-engine.js?v=3"></script>
   <script src="construction/material-intelligence.js?v=1"></script>
   <script src="template-registry.js?v=1"></script>
   <script src="pbr-material-registry.js?v=1"></script>
   <script src="selection-manager.js?v=1"></script>
-  <script src="snap-engine.js?v=2"></script>
-  <script src="command-manager.js?v=2"></script>
+  <script src="snap-engine.js?v=3"></script>
+  <script src="command-manager.js?v=3"></script>
   <script src="project-security.js?v=2"></script>
   <script src="project-storage.js?v=3"></script>
   <script src="geometry/viewport-transform.js?v=1"></script>
-  <script src="geometry/plan2d-geometry.js?v=1"></script>
-  <script src="renderer2d.js?v=29"></script>
+  <script src="geometry/plan2d-geometry.js?v=2"></script>
+  <script src="renderer2d.js?v=30"></script>
   <script src="lot2d.js?v=23"></script>
   <script src="section.js?v=26"></script>
   <script src="compras.js?v=26"></script>
-  <script src="ai/construction-tools.js?v=1"></script>
-  <script type="module" src="app.js?v=28"></script>
+  <script src="ai/construction-tools.js?v=2"></script>
+  <script type="module" src="app.js?v=29"></script>
 </body>
 </html>

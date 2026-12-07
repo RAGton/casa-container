@@ -101,6 +101,19 @@ import { Renderer3D } from './renderer3d.js?v=30';
     showOutlets3D: true,
     xrayAssemblyWallId: null,
     wallLaborRatePerM2: 55,
+    wallCreateMode: 'two_points',
+    wallDraftProps: {
+      wallCreateMode: 'two_points',
+      thickness: 0.15,
+      height: 2.9,
+      elevation: 0,
+      alignment: 'center',
+      constructionSystemId: 'alvenaria',
+      materialId: 'reboco',
+      offsetM: 1.0,
+      lengthM: null,
+      angleDeg: null,
+    },
     solarHour: 10.5,
     northDeg: 0,
     stageStatus: {},
@@ -670,10 +683,16 @@ import { Renderer3D } from './renderer3d.js?v=30';
     onCadAction(action) {
       if (!state.archModel || !commandManager || typeof CasaCommandManager === 'undefined') return;
       const lvlId = state.archModel.levels[0] ? state.archModel.levels[0].id : 'lvl_terreo';
-      const wallThick = Math.max(0.05, Number(document.getElementById('inpCadWallThick')?.value) || 0.15);
-      const wallHeight = Math.max(1.0, Number(document.getElementById('inpCadWallHeight')?.value) || 2.90);
+      const dp = state.wallDraftProps || {};
+      const wallThick = Math.max(0.05, Number(action.thickness ?? dp.thickness ?? document.getElementById('inpCadWallThick')?.value) || 0.15);
+      const wallHeight = Math.max(0.5, Number(action.height ?? dp.height ?? document.getElementById('inpCadWallHeight')?.value) || 2.90);
+      const wallElev = Number.isFinite(Number(action.elevation ?? dp.elevation)) ? Number(action.elevation ?? dp.elevation) : 0;
+      const wallAlign = action.alignment || dp.alignment || 'center';
+      const wallSystem = action.constructionSystemId || dp.constructionSystemId || 'alvenaria';
+      const wallMat = action.materialId || dp.materialId || '';
       const openWidth = Math.max(0.40, Number(document.getElementById('inpCadOpenWidth')?.value) || 0.90);
       const openSill = Math.max(0, Number(document.getElementById('inpCadOpenSill')?.value) || 1.00);
+      const wgRef = typeof CasaWallGeometry !== 'undefined' ? CasaWallGeometry : null;
 
       try {
         let cmd = null;
@@ -683,7 +702,50 @@ import { Renderer3D } from './renderer3d.js?v=30';
             end: action.end,
             thickness: wallThick,
             height: wallHeight,
+            elevation: wallElev,
+            alignment: wallAlign,
+            constructionSystemId: wallSystem,
+            materialId: wallMat,
           }, CasaArchModel);
+        } else if (action.type === 'add_walls_batch') {
+          const list = Array.isArray(action.walls) ? action.walls : [];
+          if (list.length === 0) return;
+          const cmds = list.map((wSpec) => CasaCommandManager.createAddWallCommand(state.archModel, lvlId, {
+            start: wSpec.start,
+            end: wSpec.end,
+            thickness: Math.max(0.05, Number(wSpec.thickness ?? wallThick) || 0.15),
+            height: Math.max(0.5, Number(wSpec.height ?? wallHeight) || 2.90),
+            elevation: Number.isFinite(Number(wSpec.elevation)) ? Number(wSpec.elevation) : wallElev,
+            alignment: wSpec.alignment || wallAlign,
+            constructionSystemId: wSpec.constructionSystemId || wallSystem,
+            materialId: wSpec.materialId || wallMat,
+          }, CasaArchModel));
+          commandManager.runTransaction(cmds, { description: action.description || `Criar ${cmds.length} paredes` });
+          recompute(true);
+          return;
+        } else if (action.type === 'move_selected') {
+          const delta = action.delta || { dx: action.dx, dy: action.dy };
+          cmd = CasaCommandManager.createMoveEntityCommand(state.archModel, selectionManager, delta);
+        } else if (action.type === 'split_wall') {
+          cmd = CasaCommandManager.createSplitWallCommand(
+            state.archModel,
+            lvlId,
+            action.wallId,
+            action.point,
+            CasaArchModel,
+            wgRef
+          );
+        } else if (action.type === 'trim_extend_wall') {
+          cmd = CasaCommandManager.createTrimExtendWallCommand(
+            state.archModel,
+            lvlId,
+            action.targetWallId,
+            action.boundaryWallId,
+            action.clickPoint,
+            action.mode || 'trim',
+            CasaArchModel,
+            wgRef
+          );
         } else if (action.type === 'add_room') {
           const valid = CasaArchModel.isValidPolygon(action.boundary);
           if (!valid.ok) {
@@ -933,21 +995,97 @@ import { Renderer3D } from './renderer3d.js?v=30';
             return '<span class="tag">Estimativa</span>';
           };
 
+          const align = (w.alignment || 'center');
+          const elev = Number.isFinite(Number(w.elevation)) ? Number(w.elevation) : 0;
+          const sys = w.constructionSystemId || 'alvenaria';
+          const angleDeg = ((Math.atan2(w.end.y - w.start.y, w.end.x - w.start.x) * 180) / Math.PI);
+          const structural = w.structural || {};
+          const matDefs = (typeof CasaPBRMaterialRegistry !== 'undefined' && CasaPBRMaterialRegistry.DEFAULT_MATERIAL_DEFINITIONS) || [
+            { id: 'reboco', name: 'Reboco' },
+            { id: 'concreto-aparente', name: 'Concreto Aparente' },
+            { id: 'drywall', name: 'Drywall' },
+            { id: 'aco-corten', name: 'Aço Corten' },
+            { id: 'madeira-natural', name: 'Madeira Natural' },
+            { id: 'porcelanato', name: 'Porcelanato' },
+          ];
+          const allMats = [...matDefs];
+          if (!allMats.some((m) => m.id === 'vidro')) allMats.push({ id: 'vidro', name: 'Vidro Temperado' });
+          const buildWallMatOpts = (curId, includeDefault = false) => [
+            ...(includeDefault ? [`<option value="" ${!curId ? 'selected' : ''}>Padrão do sistema</option>`] : []),
+            ...allMats.map((m) => `<option value="${esc(m.id)}" ${curId === m.id ? 'selected' : ''}>${esc(m.name)}</option>`),
+          ].join('');
+          const sysOptions = [
+            ['alvenaria', 'Alvenaria'],
+            ['drywall', 'Drywall'],
+            ['steel_frame', 'Steel Frame'],
+            ['container', 'Container'],
+            ['concreto', 'Concreto'],
+            ['madeira', 'Madeira'],
+            ['vidro', 'Vidro'],
+            ['personalizado', 'Personalizado'],
+          ];
+          const selWallCount = selectionManager
+            ? selectionManager.getSelected().filter((s) => s.entityType === 'wall').length
+            : 1;
+
           els.roomInspector.innerHTML = `
-            <h3>Parede (${esc(w.id)} · ${esc(w.constructionSystemId || 'alvenaria')})</h3>
+            <h3>Parede (${esc(w.id)} · ${esc(sys)})</h3>
             <div class="insp-spec-status ${isExplicitSpec ? 'explicit' : 'hypothesis'}">
               ${isExplicitSpec
                 ? '<strong>Especificação explícita:</strong> Composição construtiva vinculada a esta parede.'
-                : `<strong>Hipótese técnica:</strong> Parede original sem composição explícita; simulando padrão de <em>${esc(w.constructionSystemId || 'alvenaria')}</em>.`}
+                : `<strong>Hipótese técnica:</strong> Parede original sem composição explícita; simulando padrão de <em>${esc(sys)}</em>.`}
+              <div class="muted" style="margin-top:2px;">Ângulo: ${angleDeg.toFixed(1)}° · Base: (${Number(w.start.x).toFixed(2)}, ${Number(w.start.y).toFixed(2)}) → (${Number(w.end.x).toFixed(2)}, ${Number(w.end.y).toFixed(2)})</div>
               ${wallOps.length > 0 ? `<div class="muted" style="margin-top:2px;">Vãos hospedados: ${wallOps.map((o) => `${esc(o.label || o.type)} (${Number(o.width).toFixed(2)}×${Number(o.height).toFixed(2)} m)`).join(', ')}</div>` : ''}
             </div>
             <div class="inspector-edit-grid">
-              <label><span>Comprimento (m)</span><input id="inspWallLen" type="number" step="0.05" min="0.1" value="${len.toFixed(2)}" /></label>
+              <label><span>Comprimento (m)</span><input id="inspWallLen" type="number" step="0.05" min="0.05" value="${len.toFixed(2)}" /></label>
               <label><span>Espessura (m)</span><input id="inspWallThick" type="number" step="0.01" min="0.05" value="${Number(w.thickness).toFixed(2)}" /></label>
               <label><span>Altura (m)</span><input id="inspWallHeight" type="number" step="0.1" min="0.5" value="${Number(w.height).toFixed(2)}" /></label>
+              <label><span>Elevação (m)</span><input id="inspWallElev" type="number" step="0.05" min="-2" max="10" value="${elev.toFixed(2)}" /></label>
+              <label style="grid-column:span 2"><span>Alinhamento</span>
+                <select id="inspWallAlign">
+                  <option value="center" ${align === 'center' ? 'selected' : ''}>Centro</option>
+                  <option value="interior" ${align === 'interior' ? 'selected' : ''}>Face Interna</option>
+                  <option value="exterior" ${align === 'exterior' ? 'selected' : ''}>Face Externa</option>
+                </select>
+              </label>
+              <label style="grid-column:span 2"><span>Sistema Construtivo</span>
+                <select id="inspWallSystem">
+                  ${sysOptions.map(([val, lbl]) => `<option value="${val}" ${sys === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+                </select>
+              </label>
               <label style="grid-column:span 2"><span>Composição Construtiva</span>
                 <select id="inspWallAssembly">${asmOptionsHtml}</select>
               </label>
+              <label style="grid-column:span 2"><span>Material Principal</span>
+                <select id="inspWallMat">${buildWallMatOpts(w.materialId || '', true)}</select>
+              </label>
+              <label><span>Acab. Interno</span>
+                <select id="inspWallFinishInt">${buildWallMatOpts(w.finishInteriorId || '', true)}</select>
+              </label>
+              <label><span>Acab. Externo</span>
+                <select id="inspWallFinishExt">${buildWallMatOpts(w.finishExteriorId || '', true)}</select>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;flex-direction:row;grid-column:span 2;padding-top:4px;">
+                <input id="inspWallLoadBearing" type="checkbox" ${structural.loadBearing ? 'checked' : ''} style="width:auto;" />
+                <span>Parede Estrutural / Portante</span>
+              </label>
+              <label style="grid-column:span 2"><span>Isolamento Térmico / Acústico</span>
+                <input id="inspWallInsulation" type="text" maxlength="48" value="${esc(structural.insulationType || '')}" placeholder="Ex: Lã de rocha 50mm" />
+              </label>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;margin-top:8px;">
+              <input id="inspWallRotAngle" type="number" step="15" value="90" style="width:68px;padding:3px 6px;font-size:11.5px;" title="Ângulo de rotação em graus" />
+              <button id="btnWallRotate" type="button" class="mini-btn" style="flex:1">Rotacionar (°)</button>
+              <button id="btnWallDuplicate" type="button" class="mini-btn">Duplicar</button>
+            </div>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">
+              <button id="btnWallOpMove" type="button" class="mini-btn" style="flex:1">Mover</button>
+              <button id="btnWallOpSplit" type="button" class="mini-btn" style="flex:1">Dividir</button>
+              <button id="btnWallOpTrim" type="button" class="mini-btn" style="flex:1">Aparar</button>
+              <button id="btnWallOpExtend" type="button" class="mini-btn" style="flex:1">Estender</button>
+              ${selWallCount === 2 ? '<button id="btnWallOpMerge" type="button" class="mini-btn accent" style="flex:1">Unir (2)</button>' : ''}
+              <button id="btnWallOpDelete" type="button" class="mini-btn" style="color:#f87171;">Excluir</button>
             </div>
             ${isDrywall ? `
               <div id="inspAssemblyParams" class="inspector-edit-grid" style="margin-top:8px;">
@@ -1045,9 +1183,24 @@ import { Renderer3D } from './renderer3d.js?v=30';
             ` : ''}
           `;
           const applyWallDim = (patch) => {
-            const cmd = CasaCommandManager.createResizeEntityCommand(state.archModel, primary, patch, CasaArchModel);
-            commandManager.execute(cmd);
-            recompute(true);
+            try {
+              const cmd = CasaCommandManager.createResizeEntityCommand(state.archModel, primary, patch, CasaArchModel);
+              commandManager.execute(cmd);
+              recompute(true);
+            } catch (err) {
+              showToast(err && err.message ? err.message : 'Parâmetro inválido para a parede.', 'error');
+              renderInspector();
+            }
+          };
+          const applyWallPatch = (patch) => {
+            try {
+              const cmd = CasaCommandManager.createUpdateEntityCommand(state.archModel, primary, patch);
+              commandManager.execute(cmd);
+              recompute(true);
+            } catch (err) {
+              showToast(err && err.message ? err.message : 'Erro ao atualizar parede.', 'error');
+              renderInspector();
+            }
           };
           const applyAssemblyUpdate = (nextId, nextParams) => {
             if (!assemblyEngine || typeof CasaCommandManager.createSetWallAssemblyCommand !== 'function') return;
@@ -1066,6 +1219,81 @@ import { Renderer3D } from './renderer3d.js?v=30';
           document.getElementById('inspWallLen')?.addEventListener('change', (e) => applyWallDim({ length: Number(e.target.value) }));
           document.getElementById('inspWallThick')?.addEventListener('change', (e) => applyWallDim({ thickness: Number(e.target.value) }));
           document.getElementById('inspWallHeight')?.addEventListener('change', (e) => applyWallDim({ height: Number(e.target.value) }));
+          document.getElementById('inspWallElev')?.addEventListener('change', (e) => applyWallDim({ elevation: Number(e.target.value) }));
+          document.getElementById('inspWallAlign')?.addEventListener('change', (e) => applyWallDim({ alignment: e.target.value }));
+          document.getElementById('inspWallSystem')?.addEventListener('change', (e) => {
+            const nextSys = e.target.value || 'alvenaria';
+            const sysDefaultMat = {
+              alvenaria: 'reboco',
+              drywall: 'drywall',
+              steel_frame: 'reboco',
+              container: 'aco-corten',
+              concreto: 'concreto-aparente',
+              madeira: 'madeira-natural',
+              vidro: 'vidro',
+              personalizado: w.materialId || 'reboco',
+            };
+            applyWallPatch({ constructionSystemId: nextSys, materialId: sysDefaultMat[nextSys] || w.materialId });
+          });
+          document.getElementById('inspWallMat')?.addEventListener('change', (e) => applyWallPatch({ materialId: e.target.value }));
+          document.getElementById('inspWallFinishInt')?.addEventListener('change', (e) => applyWallPatch({ finishInteriorId: e.target.value }));
+          document.getElementById('inspWallFinishExt')?.addEventListener('change', (e) => applyWallPatch({ finishExteriorId: e.target.value }));
+          document.getElementById('inspWallLoadBearing')?.addEventListener('change', (e) => {
+            applyWallPatch({ structural: { ...(w.structural || {}), loadBearing: Boolean(e.target.checked) } });
+          });
+          document.getElementById('inspWallInsulation')?.addEventListener('change', (e) => {
+            applyWallPatch({ structural: { ...(w.structural || {}), insulationType: e.target.value.trim() } });
+          });
+          document.getElementById('btnWallRotate')?.addEventListener('click', () => {
+            const deg = Number(document.getElementById('inspWallRotAngle')?.value) || 0;
+            if (!deg) return;
+            try {
+              const cmd = CasaCommandManager.createRotateWallCommand(
+                state.archModel,
+                lvl.id,
+                w.id,
+                deg,
+                'center',
+                typeof CasaWallGeometry !== 'undefined' ? CasaWallGeometry : null
+              );
+              commandManager.execute(cmd);
+              recompute(true);
+            } catch (err) {
+              showToast(err && err.message ? err.message : 'Falha ao rotacionar parede.', 'error');
+            }
+          });
+          document.getElementById('btnWallDuplicate')?.addEventListener('click', () => {
+            const cmd = CasaCommandManager.createDuplicateEntityCommand(state.archModel, selectionManager, { dx: 0.5, dy: 0.5 }, CasaArchModel);
+            commandManager.execute(cmd);
+            recompute(true);
+          });
+          document.getElementById('btnWallOpMove')?.addEventListener('click', () => setCadTool('move'));
+          document.getElementById('btnWallOpSplit')?.addEventListener('click', () => setCadTool('split'));
+          document.getElementById('btnWallOpTrim')?.addEventListener('click', () => setCadTool('trim'));
+          document.getElementById('btnWallOpExtend')?.addEventListener('click', () => setCadTool('extend'));
+          document.getElementById('btnWallOpMerge')?.addEventListener('click', () => {
+            const selWalls = selectionManager.getSelected().filter((s) => s.entityType === 'wall');
+            if (selWalls.length !== 2) return;
+            try {
+              const cmd = CasaCommandManager.createMergeWallsCommand(
+                state.archModel,
+                lvl.id,
+                selWalls[0].entityId,
+                selWalls[1].entityId,
+                CasaArchModel,
+                typeof CasaWallGeometry !== 'undefined' ? CasaWallGeometry : null
+              );
+              commandManager.execute(cmd);
+              recompute(true);
+            } catch (err) {
+              showToast(err && err.message ? err.message : 'Não foi possível unir as paredes.', 'error');
+            }
+          });
+          document.getElementById('btnWallOpDelete')?.addEventListener('click', () => {
+            const cmd = CasaCommandManager.createDeleteSelectedCommand(state.archModel, selectionManager);
+            commandManager.execute(cmd);
+            recompute(true);
+          });
           document.getElementById('inspWallAssembly')?.addEventListener('change', (e) => {
             const nextId = e.target.value || null;
             applyAssemblyUpdate(nextId, nextId === 'wall-drywall-standard' ? ap : null);
@@ -1815,12 +2043,55 @@ import { Renderer3D } from './renderer3d.js?v=30';
   const CAD_TOOL_LABELS = {
     select: 'Selecionar',
     pan: 'Navegar',
+    move: 'Mover',
     wall: 'Parede',
     room: 'Cômodo',
     door: 'Porta',
     window: 'Janela',
     measure: 'Trena',
+    split: 'Dividir',
+    trim: 'Aparar',
+    extend: 'Estender',
   };
+
+  function syncWallDraftPropsFromInputs() {
+    const mode = document.getElementById('selCadWallMode')?.value || state.wallCreateMode || 'two_points';
+    const thick = Math.max(0.05, Number(document.getElementById('inpCadWallThick')?.value) || 0.15);
+    const height = Math.max(0.5, Number(document.getElementById('inpCadWallHeight')?.value) || 2.90);
+    const elevVal = document.getElementById('inpCadWallElev')?.value;
+    const elev = elevVal !== undefined && elevVal !== '' && Number.isFinite(Number(elevVal)) ? Number(elevVal) : 0;
+    const align = document.getElementById('selCadWallAlign')?.value || 'center';
+    const sys = document.getElementById('selCadWallSystem')?.value || 'alvenaria';
+    const angRaw = document.getElementById('inpCadWallAngle')?.value;
+    const ang = angRaw !== undefined && angRaw.trim() !== '' && Number.isFinite(Number(angRaw)) ? Number(angRaw) : null;
+    const lenRaw = document.getElementById('inpCadWallLen')?.value;
+    const len = lenRaw !== undefined && lenRaw.trim() !== '' && Number.isFinite(Number(lenRaw)) ? Number(lenRaw) : null;
+    const offset = Math.max(0.05, Number(document.getElementById('inpCadWallOffset')?.value) || 1.0);
+    const sysMatMap = {
+      alvenaria: 'reboco',
+      drywall: 'drywall',
+      steel_frame: 'reboco',
+      container: 'aco-corten',
+      concreto: 'concreto-aparente',
+      madeira: 'madeira-natural',
+      vidro: 'vidro',
+      personalizado: 'reboco',
+    };
+    state.wallCreateMode = mode;
+    state.wallDraftProps = {
+      wallCreateMode: mode,
+      thickness: thick,
+      height,
+      elevation: elev,
+      alignment: align,
+      constructionSystemId: sys,
+      materialId: sysMatMap[sys] || 'reboco',
+      offsetM: offset,
+      lengthM: len,
+      angleDeg: ang,
+    };
+    if (r2d && typeof r2d.setState === 'function') r2d.setState(state);
+  }
 
   function updateCadParamsUI() {
     const tool = state.activeTool || 'select';
@@ -1839,11 +2110,19 @@ import { Renderer3D } from './renderer3d.js?v=30';
       });
     }
 
-    const hasSel = Boolean(selectionManager && selectionManager.getSelected().length > 0);
+    const selItems = selectionManager ? selectionManager.getSelected() : [];
+    const hasSel = Boolean(selItems.length > 0);
+    const selWallCount = selItems.filter((s) => s.entityType === 'wall').length;
     const btnDel = document.getElementById('btnCadDeleteSelected');
     if (btnDel) btnDel.disabled = !hasSel;
     const btnDup = document.getElementById('btnCadDuplicate');
     if (btnDup) btnDup.disabled = !hasSel;
+    const btnTrim = document.getElementById('btnWallToolTrim');
+    if (btnTrim) btnTrim.classList.toggle('active', tool === 'trim');
+    const btnExtend = document.getElementById('btnWallToolExtend');
+    if (btnExtend) btnExtend.classList.toggle('active', tool === 'extend');
+    const btnMerge = document.getElementById('btnWallMergeSelected');
+    if (btnMerge) btnMerge.disabled = selWallCount !== 2;
   }
 
   function updateSiteParamsUI() {
@@ -2499,13 +2778,62 @@ import { Renderer3D } from './renderer3d.js?v=30';
       });
     }
 
+    ['selCadWallMode', 'inpCadWallThick', 'inpCadWallHeight', 'inpCadWallElev', 'selCadWallAlign', 'selCadWallSystem', 'inpCadWallAngle', 'inpCadWallOffset', 'inpCadWallLen'].forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) {
+        node.addEventListener('change', syncWallDraftPropsFromInputs);
+        node.addEventListener('input', syncWallDraftPropsFromInputs);
+      }
+    });
+
     const btnApplyLen = document.getElementById('btnApplyWallLen');
+    const commitWallLenAction = () => {
+      syncWallDraftPropsFromInputs();
+      const val = Number(document.getElementById('inpCadWallLen')?.value);
+      const angRaw = document.getElementById('inpCadWallAngle')?.value;
+      const ang = angRaw !== undefined && angRaw.trim() !== '' && Number.isFinite(Number(angRaw)) ? Number(angRaw) : null;
+      if (val >= 0.05) {
+        const ok = r2d.commitWallWithLength(val, ang);
+        if (!ok) showToast('Clique o ponto inicial na planta primeiro para confirmar por comprimento/ângulo.', 'warn');
+      }
+    };
     if (btnApplyLen) {
-      btnApplyLen.addEventListener('click', () => {
-        const val = Number(document.getElementById('inpCadWallLen')?.value);
-        if (val > 0) r2d.commitWallWithLength(val);
-      });
+      btnApplyLen.addEventListener('click', commitWallLenAction);
     }
+    ['inpCadWallLen', 'inpCadWallAngle'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitWallLenAction();
+        }
+      });
+    });
+
+    document.getElementById('btnWallToolTrim')?.addEventListener('click', () => setCadTool('trim'));
+    document.getElementById('btnWallToolExtend')?.addEventListener('click', () => setCadTool('extend'));
+    document.getElementById('btnWallMergeSelected')?.addEventListener('click', () => {
+      if (!state.archModel || !selectionManager || !commandManager) return;
+      const lvl = state.archModel.levels && state.archModel.levels[0];
+      const selWalls = selectionManager.getSelected().filter((s) => s.entityType === 'wall');
+      if (!lvl || selWalls.length !== 2) {
+        showToast('Selecione exatamente 2 paredes colineares (Ctrl+Clique) para unir.', 'warn');
+        return;
+      }
+      try {
+        const cmd = CasaCommandManager.createMergeWallsCommand(
+          state.archModel,
+          lvl.id,
+          selWalls[0].entityId,
+          selWalls[1].entityId,
+          CasaArchModel,
+          typeof CasaWallGeometry !== 'undefined' ? CasaWallGeometry : null
+        );
+        commandManager.execute(cmd);
+        recompute(true);
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'Não foi possível unir as paredes selecionadas.', 'error');
+      }
+    });
 
     const btnDetectRooms = document.getElementById('btnDetectRooms');
     if (btnDetectRooms) {
@@ -2538,7 +2866,7 @@ import { Renderer3D } from './renderer3d.js?v=30';
 
     els.btnToggleSidebar.addEventListener('click', () => els.sidebar.classList.toggle('collapsed'));
 
-    const CAD_KEY_MAP = { v: 'select', h: 'pan', w: 'wall', r: 'room', d: 'door', j: 'window', m: 'measure' };
+    const CAD_KEY_MAP = { v: 'select', h: 'pan', g: 'move', w: 'wall', r: 'room', d: 'door', j: 'window', m: 'measure', s: 'split' };
 
     window.addEventListener('keydown', (e) => {
       const tag = document.activeElement ? document.activeElement.tagName : '';
@@ -2567,6 +2895,18 @@ import { Renderer3D } from './renderer3d.js?v=30';
           state.editFurnMode = false;
           state.selectedFurnId = null;
           renderAll();
+        }
+      } else if (e.key === 'Enter' && !isEditingInput && state.projectMode === 'free_cad' && !document.body.classList.contains('dashboard-active')) {
+        if (r2d && r2d.cadDraft) {
+          e.preventDefault();
+          const lenVal = Number(document.getElementById('inpCadWallLen')?.value);
+          if (r2d.cadDraft.mode === 'length_angle' && Number.isFinite(lenVal) && lenVal >= 0.05) {
+            const angRaw = document.getElementById('inpCadWallAngle')?.value;
+            const ang = angRaw !== undefined && angRaw.trim() !== '' && Number.isFinite(Number(angRaw)) ? Number(angRaw) : null;
+            r2d.commitWallWithLength(lenVal, ang);
+          } else if (typeof r2d.finishDraft === 'function') {
+            r2d.finishDraft();
+          }
         }
       } else if (state.editFurnMode && state.selectedFurnId) {
         if (e.key === 'r' || e.key === 'R') rotateSelectedFurniture();

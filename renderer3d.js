@@ -1868,17 +1868,23 @@ export class Renderer3D {
     }
 
     for (const w of lvl.entities.walls || []) {
-      const dx = w.end.x - w.start.x;
-      const dy = w.end.y - w.start.y;
+      const wgBasis = typeof globalThis !== 'undefined' && globalThis.CasaWallGeometry && typeof globalThis.CasaWallGeometry.computeWallBasis === 'function'
+        ? globalThis.CasaWallGeometry.computeWallBasis(w)
+        : null;
+      const cs = wgBasis ? wgBasis.centerStart : w.start;
+      const ce = wgBasis ? wgBasis.centerEnd : w.end;
+      const dx = ce.x - cs.x;
+      const dy = ce.y - cs.y;
       const len = Math.hypot(dx, dy);
       if (len < 0.05) continue;
       const angle = Math.atan2(dy, dx);
+      const elev = Number.isFinite(Number(w.elevation)) ? Number(w.elevation) : 0;
       const wallH = this.cutaway ? Math.min(w.height || 2.9, 1.7) : (w.height || 2.9);
       const thick = w.thickness || 0.15;
       const wallGroup = new THREE.Group();
       wallGroup.userData.entityType = 'wall';
       wallGroup.userData.entityId = w.id;
-      wallGroup.position.set(w.start.x, 0.08, w.start.y);
+      wallGroup.position.set(cs.x, 0.08 + elev, cs.y);
       wallGroup.rotation.y = -angle;
 
       const ops = (openingsByWall.get(w.id) || []).slice().sort((a, b) => a.position - b.position);
@@ -1899,6 +1905,12 @@ export class Renderer3D {
         wallMat = this.mats.containerClean || this.mats.container || this._getPbrMat('metal-pintado', { width: len, height: wallH }, this.mats.steelFrame);
       } else if (w.constructionSystemId === 'drywall') {
         wallMat = this.mats.drywallInt || this._getPbrMat('drywall', { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
+      } else if (w.constructionSystemId === 'vidro') {
+        wallMat = this._getPbrMat('vidro-transparente', { width: len, height: wallH }, this.mats.glass);
+      } else if (w.constructionSystemId === 'concreto') {
+        wallMat = this._getPbrMat('concreto-aparente', { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
+      } else if (w.constructionSystemId === 'madeira') {
+        wallMat = this._getPbrMat('madeira-envernizada', { width: len, height: wallH }, this.mats.woodWarm || this.mats.masonry);
       } else {
         const matId = this.pbrRegistry && this.pbrRegistry.has(w.materialId) ? w.materialId : 'concreto-pintado';
         wallMat = this._getPbrMat(matId, { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);

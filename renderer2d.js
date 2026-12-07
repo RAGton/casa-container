@@ -146,6 +146,52 @@
       return root.CasaViewportTransform || null;
     }
 
+    _getWallGeometryApi() {
+      return root.CasaWallGeometry || null;
+    }
+
+    _getWallDraftProps() {
+      const p = (this.state && this.state.wallDraftProps) || {};
+      return {
+        thickness: Math.max(0.05, Number(p.thickness) || 0.15),
+        height: Math.max(0.5, Number(p.height) || 2.9),
+        elevation: Number.isFinite(Number(p.elevation)) ? Number(p.elevation) : 0,
+        alignment: p.alignment || 'center',
+        constructionSystemId: p.constructionSystemId || 'alvenaria',
+        materialId: p.materialId || 'reboco_branco',
+        wallCreateMode: p.wallCreateMode || (this.state && this.state.wallCreateMode) || 'two_points',
+        offsetM: Math.max(0.05, Number(p.offsetM) || 1.0),
+        lengthM: p.lengthM !== null && p.lengthM !== undefined && Number.isFinite(Number(p.lengthM)) ? Number(p.lengthM) : null,
+        angleDeg: p.angleDeg !== null && p.angleDeg !== undefined && Number.isFinite(Number(p.angleDeg)) ? Number(p.angleDeg) : null,
+      };
+    }
+
+    _findNearestWallInLevel(pt, lvl, maxDistM) {
+      if (!lvl || !lvl.entities) return null;
+      const limit = Number(maxDistM) > 0 ? Number(maxDistM) : 0.45;
+      let best = null;
+      for (const w of lvl.entities.walls || []) {
+        const vx = w.end.x - w.start.x;
+        const vy = w.end.y - w.start.y;
+        const len2 = vx * vx + vy * vy;
+        if (len2 < 1e-6) continue;
+        const t = Math.max(0, Math.min(1, ((pt.x - w.start.x) * vx + (pt.y - w.start.y) * vy) / len2));
+        const px = w.start.x + t * vx;
+        const py = w.start.y + t * vy;
+        const dist = Math.hypot(pt.x - px, pt.y - py);
+        if (dist <= limit && (!best || dist < best.dist)) {
+          best = {
+            wall: w,
+            point: { x: Math.round(px * 1000) / 1000, y: Math.round(py * 1000) / 1000 },
+            t,
+            dist,
+            pos: t * Math.sqrt(len2),
+          };
+        }
+      }
+      return best;
+    }
+
     _getSvgRect() {
       if (!this.svg || typeof this.svg.getBoundingClientRect !== 'function') return null;
       const r = this.svg.getBoundingClientRect();
@@ -279,9 +325,12 @@
       return U;
     }
 
-    _snapBuildingPoint(pt, lvl) {
+    _snapBuildingPoint(pt, lvl, extraOpts) {
       const round3 = (n) => Math.round(Number(n) * 1000) / 1000;
       const pxPerMeter = this._getPxPerMeter();
+      const draftStart = extraOpts && extraOpts.draftStart
+        ? extraOpts.draftStart
+        : (this.cadDraft && this.cadDraft.start ? this.cadDraft.start : null);
       if (this.snapEngine) {
         if (typeof this.snapEngine.isEnabled === 'function' && !this.snapEngine.isEnabled()) {
           return {
@@ -292,7 +341,7 @@
           };
         }
         if (typeof this.snapEngine.snapPoint === 'function') {
-          return this.snapEngine.snapPoint(pt, lvl, { pxPerMeter });
+          return this.snapEngine.snapPoint(pt, lvl, { pxPerMeter, draftStart });
         }
         if (typeof this.snapEngine.snap === 'function') {
           const res = this.snapEngine.snap(pt, lvl, { pxPerMeter });
@@ -636,34 +685,137 @@
         if (e.button !== 0) return;
         this._lastDragMoved = false;
 
-        // Modo Ferramenta CAD em projetos free_cad (Parede, Cômodo, Porta, Janela)
+        // Modo Ferramentas CAD em projetos free_cad
         if (this._isFreeCad()) {
           const tool = this.activeTool || 'select';
           const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
-          if (lvl && (tool === 'wall' || tool === 'room' || tool === 'door' || tool === 'window')) {
+          const draftProps = this._getWallDraftProps();
+          const WG = this._getWallGeometryApi();
+
+          if (lvl && tool === 'wall') {
             const pt = this._clientToBuilding(e);
             const snapRes = this._snapBuildingPoint(pt, lvl);
+            const mode = draftProps.wallCreateMode || 'two_points';
 
-            if (tool === 'wall' || tool === 'room') {
-              if (!this.cadDraft || this.cadDraft.tool !== tool) {
-                this.cadDraft = { tool, start: snapRes.point, hover: snapRes.point, snap: snapRes.indicator };
+            // 1) Parede paralela por offset
+            if (mode === 'parallel_offset') {
+              if (!this.cadDraft || this.cadDraft.tool !== 'wall' || this.cadDraft.mode !== 'parallel_offset') {
+                const hit = this._findNearestWallInLevel(pt, lvl, 0.65);
+                if (hit) {
+                  this.cadDraft = {
+                    tool: 'wall',
+                    mode: 'parallel_offset',
+                    sourceWall: hit.wall,
+                    hover: pt,
+                    side: 1,
+                    snap: null,
+                  };
+                  this._emitPointerHud(pt, snapRes);
+                  this.render();
+                }
+              } else {
+                const sw = this.cadDraft.sourceWall;
+                const b = WG && WG.computeWallBasis(sw);
+                const side = b && ((pt.x - b.sx) * b.nx + (pt.y - b.sy) * b.ny) >= 0 ? 1 : -1;
+                const wData = WG
+                  ? WG.buildParallelWall(sw, draftProps.offsetM, side, {
+                      thickness: draftProps.thickness,
+                      height: draftProps.height,
+                      elevation: draftProps.elevation,
+                      alignment: draftProps.alignment,
+                      constructionSystemId: draftProps.constructionSystemId,
+                      materialId: draftProps.materialId,
+                    })
+                  : null;
+                this.cadDraft = null;
+                if (wData && this.cb.onCadAction) {
+                  this.cb.onCadAction(Object.assign({ type: 'add_wall' }, wData));
+                }
+                this._emitPointerHud(pt, snapRes);
+                this.render();
+              }
+              return;
+            }
+
+            // 2) Continuação de parede existente
+            if (mode === 'continue_wall' && (!this.cadDraft || this.cadDraft.tool !== 'wall')) {
+              let bestAnchor = null;
+              let bestWall = null;
+              let fromEnd = 'end';
+              let bestDist = 0.65;
+              for (const w of lvl.entities.walls || []) {
+                const dS = Math.hypot(pt.x - w.start.x, pt.y - w.start.y);
+                const dE = Math.hypot(pt.x - w.end.x, pt.y - w.end.y);
+                if (dS < bestDist) { bestDist = dS; bestAnchor = { x: w.start.x, y: w.start.y }; bestWall = w; fromEnd = 'start'; }
+                if (dE < bestDist) { bestDist = dE; bestAnchor = { x: w.end.x, y: w.end.y }; bestWall = w; fromEnd = 'end'; }
+              }
+              const startPt = bestAnchor || snapRes.point;
+              this.cadDraft = {
+                tool: 'wall',
+                mode: 'continue_wall',
+                sourceWall: bestWall,
+                fromEnd,
+                start: startPt,
+                hover: startPt,
+                snap: snapRes.indicator,
+              };
+              this._emitPointerHud(pt, snapRes);
+              this.render();
+              return;
+            }
+
+            // 3) Comprimento e ângulo (1º clique define origem; 2º clique opcional ou Enter/Confirmar cria)
+            if (mode === 'length_angle') {
+              if (!this.cadDraft || this.cadDraft.tool !== 'wall' || this.cadDraft.mode !== 'length_angle') {
+                this.cadDraft = {
+                  tool: 'wall',
+                  mode: 'length_angle',
+                  start: snapRes.point,
+                  hover: snapRes.point,
+                  snap: snapRes.indicator,
+                };
+                this._emitPointerHud(pt, snapRes);
+                this.render();
+              } else {
+                const s = this.cadDraft.start;
+                const f = snapRes.point;
+                const len = draftProps.lengthM !== null && draftProps.lengthM >= 0.05 ? draftProps.lengthM : Math.hypot(f.x - s.x, f.y - s.y);
+                const ang = draftProps.angleDeg !== null
+                  ? draftProps.angleDeg
+                  : (Math.atan2(f.y - s.y, f.x - s.x) * 180) / Math.PI;
+                if (len >= 0.05 && WG) {
+                  const built = WG.buildWallFromLengthAngle(s, len, ang);
+                  this.cadDraft = null;
+                  if (this.cb.onCadAction) this.cb.onCadAction(Object.assign({}, draftProps, { type: 'add_wall', start: built.start, end: built.end }));
+                } else {
+                  this.cadDraft = null;
+                }
+                this._emitPointerHud(pt, snapRes);
+                this.render();
+              }
+              return;
+            }
+
+            // 4) Retângulo de paredes (2 cantos -> 4 paredes conectadas)
+            if (mode === 'rectangle') {
+              if (!this.cadDraft || this.cadDraft.tool !== 'wall' || this.cadDraft.mode !== 'rectangle') {
+                this.cadDraft = { tool: 'wall', mode: 'rectangle', start: snapRes.point, hover: snapRes.point, snap: snapRes.indicator };
                 this._emitPointerHud(pt, snapRes);
                 this.render();
               } else {
                 const s = this.cadDraft.start;
                 const f = snapRes.point;
                 this.cadDraft = null;
-                if (tool === 'wall' && Math.hypot(f.x - s.x, f.y - s.y) >= 0.05) {
-                  if (this.cb.onCadAction) this.cb.onCadAction({ type: 'add_wall', start: s, end: f });
-                } else if (tool === 'room') {
-                  const x0 = Math.min(s.x, f.x), x1 = Math.max(s.x, f.x);
-                  const y0 = Math.min(s.y, f.y), y1 = Math.max(s.y, f.y);
-                  if (x1 - x0 >= 0.2 && y1 - y0 >= 0.2 && this.cb.onCadAction) {
-                    this.cb.onCadAction({
-                      type: 'add_room',
-                      boundary: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }],
-                    });
-                  }
+                if (Math.abs(f.x - s.x) >= 0.1 && Math.abs(f.y - s.y) >= 0.1 && WG && this.cb.onCadAction) {
+                  const rectWalls = WG.buildRectangleWalls(s, f, {
+                    thickness: draftProps.thickness,
+                    height: draftProps.height,
+                    elevation: draftProps.elevation,
+                    alignment: draftProps.alignment,
+                    constructionSystemId: draftProps.constructionSystemId,
+                    materialId: draftProps.materialId,
+                  });
+                  this.cb.onCadAction({ type: 'add_walls_batch', walls: rectWalls, description: 'Criar retângulo de 4 paredes' });
                 }
                 this._emitPointerHud(pt, snapRes);
                 this.render();
@@ -671,24 +823,146 @@
               return;
             }
 
-            if (tool === 'door' || tool === 'window') {
-              let best = null;
-              for (const w of lvl.entities.walls || []) {
-                const vx = w.end.x - w.start.x, vy = w.end.y - w.start.y;
-                const len2 = vx * vx + vy * vy;
-                if (len2 < 1e-6) continue;
-                const t = Math.max(0, Math.min(1, ((pt.x - w.start.x) * vx + (pt.y - w.start.y) * vy) / len2));
-                const px = w.start.x + t * vx, py = w.start.y + t * vy;
-                const dist = Math.hypot(pt.x - px, pt.y - py);
-                if (dist <= 0.60 && (!best || dist < best.dist)) {
-                  best = { wall: w, dist, pos: t * Math.sqrt(len2) };
+            // 5) Dois pontos / Contínua / fechamento de Continuação
+            if (!this.cadDraft || this.cadDraft.tool !== 'wall') {
+              this.cadDraft = { tool: 'wall', mode, start: snapRes.point, hover: snapRes.point, snap: snapRes.indicator };
+              this._emitPointerHud(pt, snapRes);
+              this.render();
+            } else {
+              const s = this.cadDraft.start;
+              const f = snapRes.point;
+              const prevDraft = this.cadDraft;
+              if (Math.hypot(f.x - s.x, f.y - s.y) >= 0.05 && this.cb.onCadAction) {
+                if (prevDraft.mode === 'continue_wall' && prevDraft.sourceWall && WG) {
+                  const cont = WG.buildWallContinuation(prevDraft.sourceWall, prevDraft.fromEnd, f);
+                  this.cb.onCadAction(Object.assign({ type: 'add_wall' }, cont));
+                } else {
+                  this.cb.onCadAction({ type: 'add_wall', start: s, end: f });
                 }
               }
-              if (best && this.cb.onCadAction) {
-                this.cb.onCadAction({ type: 'add_opening', openingType: tool, hostWallId: best.wall.id, position: best.pos });
+              if (mode === 'continuous') {
+                this.cadDraft = { tool: 'wall', mode: 'continuous', start: f, hover: f, snap: snapRes.indicator };
+              } else {
+                this.cadDraft = null;
               }
+              this._emitPointerHud(pt, snapRes);
+              this.render();
+            }
+            return;
+          }
+
+          if (lvl && tool === 'room') {
+            const pt = this._clientToBuilding(e);
+            const snapRes = this._snapBuildingPoint(pt, lvl);
+            if (!this.cadDraft || this.cadDraft.tool !== tool) {
+              this.cadDraft = { tool, start: snapRes.point, hover: snapRes.point, snap: snapRes.indicator };
+              this._emitPointerHud(pt, snapRes);
+              this.render();
+            } else {
+              const s = this.cadDraft.start;
+              const f = snapRes.point;
+              this.cadDraft = null;
+              const x0 = Math.min(s.x, f.x), x1 = Math.max(s.x, f.x);
+              const y0 = Math.min(s.y, f.y), y1 = Math.max(s.y, f.y);
+              if (x1 - x0 >= 0.2 && y1 - y0 >= 0.2 && this.cb.onCadAction) {
+                this.cb.onCadAction({
+                  type: 'add_room',
+                  boundary: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }],
+                });
+              }
+              this._emitPointerHud(pt, snapRes);
+              this.render();
+            }
+            return;
+          }
+
+          if (lvl && (tool === 'door' || tool === 'window')) {
+            const pt = this._clientToBuilding(e);
+            const best = this._findNearestWallInLevel(pt, lvl, 0.60);
+            if (best && this.cb.onCadAction) {
+              this.cb.onCadAction({ type: 'add_opening', openingType: tool, hostWallId: best.wall.id, position: best.pos });
+            }
+            return;
+          }
+
+          // Ferramenta MOVER (G): ponto-base -> ponto-destino
+          if (lvl && tool === 'move') {
+            const pt = this._clientToBuilding(e);
+            const snapRes = this._snapBuildingPoint(pt, lvl);
+            const hasSel = this.selectionManager && this.selectionManager.getSelected().length > 0;
+            if (!hasSel) {
+              const hitEnt = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-entity-type]') : null;
+              if (hitEnt && this.selectionManager) {
+                const et = hitEnt.getAttribute('data-entity-type');
+                const eid = hitEnt.getAttribute('data-entity-id');
+                this.selectionManager.select({ entityType: et, entityId: eid, levelId: et === 'site_element' ? 'site' : lvl.id }, false);
+                if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+                  this.callbacks.onSelectEntity(et, eid);
+                }
+              }
+              this.render();
               return;
             }
+            if (!this.cadDraft || this.cadDraft.tool !== 'move') {
+              this.cadDraft = { tool: 'move', start: snapRes.point, hover: snapRes.point, snap: snapRes.indicator };
+              this._emitPointerHud(pt, snapRes);
+              this.render();
+            } else {
+              const s = this.cadDraft.start;
+              const f = snapRes.point;
+              const dx = Math.round((f.x - s.x) * 1000) / 1000;
+              const dy = Math.round((f.y - s.y) * 1000) / 1000;
+              this.cadDraft = null;
+              if ((Math.abs(dx) >= 0.001 || Math.abs(dy) >= 0.001) && this.cb.onCadAction) {
+                this.cb.onCadAction({ type: 'move_selected', dx, dy });
+              }
+              this._emitPointerHud(pt, snapRes);
+              this.render();
+            }
+            return;
+          }
+
+          // Ferramenta DIVIDIR PAREDE (S)
+          if (lvl && tool === 'split') {
+            const pt = this._clientToBuilding(e);
+            const hit = this._findNearestWallInLevel(pt, lvl, 0.45);
+            if (hit && this.cb.onCadAction) {
+              this.cb.onCadAction({ type: 'split_wall', wallId: hit.wall.id, point: hit.point });
+              this.cadHoverSplit = null;
+              this.render();
+            }
+            return;
+          }
+
+          // Ferramentas APARAR / ESTENDER
+          if (lvl && (tool === 'trim' || tool === 'extend')) {
+            const pt = this._clientToBuilding(e);
+            const hit = this._findNearestWallInLevel(pt, lvl, 0.50);
+            if (!hit) return;
+            if (!this.cadDraft || this.cadDraft.tool !== tool || !this.cadDraft.boundaryWallId) {
+              this.cadDraft = {
+                tool,
+                boundaryWallId: hit.wall.id,
+                start: hit.point,
+                hover: pt,
+                snap: null,
+              };
+              this.render();
+            } else if (hit.wall.id !== this.cadDraft.boundaryWallId) {
+              const boundaryWallId = this.cadDraft.boundaryWallId;
+              this.cadDraft = null;
+              if (this.cb.onCadAction) {
+                this.cb.onCadAction({
+                  type: 'trim_extend_wall',
+                  mode: tool,
+                  boundaryWallId,
+                  targetWallId: hit.wall.id,
+                  clickPoint: pt,
+                });
+              }
+              this.render();
+            }
+            return;
           }
         }
 
@@ -770,9 +1044,20 @@
 
           if (this.cadDraft) {
             this.cadDraft.hover = snapRes.point;
+            this.cadDraft.rawHover = pt;
             this.cadDraft.snap = snapRes.indicator;
             this.render();
             return;
+          }
+
+          if (this.activeTool === 'split' && lvl) {
+            const hit = this._findNearestWallInLevel(pt, lvl, 0.45);
+            this.cadHoverSplit = hit || null;
+            this.render();
+            return;
+          } else if (this.cadHoverSplit) {
+            this.cadHoverSplit = null;
+            this.render();
           }
 
           if (this._isMeasureActive()) {
@@ -885,7 +1170,12 @@
       this.snapEngine = state.snapEngine || null;
       if (this.activeTool !== (state.activeTool || 'select')) {
         this.cadDraft = null;
+        this.cadHoverSplit = null;
       }
+      if (this.wallCreateMode !== (state.wallCreateMode || 'two_points') && this.cadDraft && this.cadDraft.tool === 'wall') {
+        this.cadDraft.mode = state.wallCreateMode || 'two_points';
+      }
+      this.wallCreateMode = state.wallCreateMode || 'two_points';
       this.activeTool = state.activeTool || 'select';
       this.footings = state.footings || null;
       this.furniture = state.furniture;
@@ -2700,7 +2990,7 @@
         wallMap.set(w.id, w);
         const wp = wallPolys ? wallPolys[wi] : null;
         const sys = String(w.constructionSystemId || 'alvenaria').toLowerCase();
-        const isGlassMat = String(w.materialId || '').toLowerCase().includes('vidro');
+        const isGlassMat = sys === 'vidro' || String(w.materialId || '').toLowerCase().includes('vidro');
         const wallColor = isSel(w.id)
           ? '#38bdf8'
           : isGlassMat
@@ -2711,7 +3001,13 @@
                 ? (this.nightMode ? '#94a3b8' : '#475569')
                 : sys === 'drywall'
                   ? (this.nightMode ? '#475569' : '#334155')
-                  : (this.nightMode ? '#cbd5e1' : '#1e293b');
+                  : sys === 'concreto'
+                    ? (this.nightMode ? '#64748b' : '#475569')
+                    : sys === 'madeira'
+                      ? '#92400e'
+                      : sys === 'personalizado'
+                        ? (this.nightMode ? '#a855f7' : '#6b21a8')
+                        : (this.nightMode ? '#cbd5e1' : '#1e293b');
         const strokeBorder = isSel(w.id) ? '#0284c7' : (this.nightMode ? '#0f172a' : '#0f172a');
 
         let wEl;
@@ -2728,6 +3024,16 @@
             'data-entity-id': w.id,
             style: 'cursor:pointer',
           }, gWalls);
+          // Linha de referência visível quando alinhamento for interior/exterior ou parede selecionada
+          if ((w.alignment && w.alignment !== 'center') || isSel(w.id)) {
+            el('line', {
+              x1: w.start.x * U, y1: w.start.y * U, x2: w.end.x * U, y2: w.end.y * U,
+              stroke: '#f59e0b',
+              'stroke-width': 1.2,
+              'stroke-dasharray': '4 3',
+              'pointer-events': 'none',
+            }, gWalls);
+          }
         } else {
           wEl = el('line', {
             x1: w.start.x * U, y1: w.start.y * U, x2: w.end.x * U, y2: w.end.y * U,
@@ -3030,12 +3336,23 @@
         const gDims = el('g', { id: 'archWallDims', 'pointer-events': 'none' }, gB);
         if (lod.showOverallDims && (walls.length > 0 || (lvl.entities.rooms && lvl.entities.rooms.length > 0))) {
           let bMinX = Infinity, bMinY = Infinity, bMaxX = -Infinity, bMaxY = -Infinity;
-          for (const w of walls) {
-            const ht = (w.thickness || 0.15) / 2;
-            bMinX = Math.min(bMinX, w.start.x - ht, w.end.x - ht);
-            bMinY = Math.min(bMinY, w.start.y - ht, w.end.y - ht);
-            bMaxX = Math.max(bMaxX, w.start.x + ht, w.end.x + ht);
-            bMaxY = Math.max(bMaxY, w.start.y + ht, w.end.y + ht);
+          for (let wi = 0; wi < walls.length; wi++) {
+            const w = walls[wi];
+            const wp = wallPolys ? wallPolys[wi] : null;
+            if (wp && wp.polygon && wp.polygon.length >= 4) {
+              for (const pt of wp.polygon) {
+                if (pt.x < bMinX) bMinX = pt.x;
+                if (pt.y < bMinY) bMinY = pt.y;
+                if (pt.x > bMaxX) bMaxX = pt.x;
+                if (pt.y > bMaxY) bMaxY = pt.y;
+              }
+            } else {
+              const ht = (w.thickness || 0.15) / 2;
+              bMinX = Math.min(bMinX, w.start.x - ht, w.end.x - ht);
+              bMinY = Math.min(bMinY, w.start.y - ht, w.end.y - ht);
+              bMaxX = Math.max(bMaxX, w.start.x + ht, w.end.x + ht);
+              bMaxY = Math.max(bMaxY, w.start.y + ht, w.end.y + ht);
+            }
           }
           if (Number.isFinite(bMinX) && Number.isFinite(bMaxX) && bMaxX - bMinX > 0.2) {
             const dimCol = this.nightMode ? '#60a5fa' : '#1d4ed8';
@@ -3079,46 +3396,201 @@
         }
       }
 
-      // 8. Preview de desenho CAD + indicador de Snap
-      if (this.cadDraft) {
+      // 8. Preview de desenho CAD, split, trim/extend, move + indicador de Snap
+      if (this.cadDraft || this.cadHoverSplit) {
         const gDraft = el('g', { id: 'archCadDraft', 'pointer-events': 'none' }, gB);
-        const s = this.cadDraft.start;
-        const h = this.cadDraft.hover || s;
-        if (this.cadDraft.tool === 'wall') {
-          el('line', {
-            x1: s.x * U, y1: s.y * U, x2: h.x * U, y2: h.y * U,
-            stroke: '#38bdf8', 'stroke-width': 0.15 * U, 'stroke-dasharray': '6 4', opacity: 0.85,
-          }, gDraft);
+        const WG = this._getWallGeometryApi();
+        const draftProps = this._getWallDraftProps();
+
+        if (this.cadHoverSplit && this.cadHoverSplit.wall) {
+          const hw = this.cadHoverSplit.wall;
+          const basis = WG ? WG.computeWallBasis(hw) : null;
+          const sp = this.cadHoverSplit.point;
+          const totalLen = basis ? basis.len : Math.hypot(hw.end.x - hw.start.x, hw.end.y - hw.start.y);
+          const distA = this.cadHoverSplit.dist || 0;
+          const distB = Math.max(0, totalLen - distA);
+          if (basis) {
+            const halfT = basis.thickness / 2 + 0.08;
+            el('line', {
+              x1: (sp.x - basis.nx * halfT) * U, y1: (sp.y - basis.ny * halfT) * U,
+              x2: (sp.x + basis.nx * halfT) * U, y2: (sp.y + basis.ny * halfT) * U,
+              stroke: '#ef4444', 'stroke-width': 2.4,
+            }, gDraft);
+          }
           el('circle', {
-            cx: s.x * U, cy: s.y * U, r: 4,
-            fill: '#38bdf8', stroke: '#fff', 'stroke-width': 1.2,
+            cx: sp.x * U, cy: sp.y * U, r: 5,
+            fill: '#ef4444', stroke: '#ffffff', 'stroke-width': 1.5,
           }, gDraft);
-          const len = Math.hypot(h.x - s.x, h.y - s.y);
-          const ang = (Math.atan2(h.y - s.y, h.x - s.x) * 180) / Math.PI;
-          this._drawOrientedWallDim(
-            gDraft,
-            s.x * U,
-            s.y * U,
-            h.x * U,
-            h.y * U,
-            `${this.formatCadLength(len)} · ${ang.toFixed(1)}°`,
-            { offset: 0.15 * U / 2 + 12, fontSize: 11, fontWeight: 700, fill: '#0284c7', parentRotDeg: plRot }
-          );
-        } else if (this.cadDraft.tool === 'room') {
-          const x0 = Math.min(s.x, h.x), y0 = Math.min(s.y, h.y);
-          const w = Math.abs(h.x - s.x), ht = Math.abs(h.y - s.y);
-          el('rect', {
-            x: x0 * U, y: y0 * U, width: w * U, height: ht * U,
-            fill: 'rgba(56, 189, 248, 0.15)', stroke: '#38bdf8', 'stroke-width': 2, 'stroke-dasharray': '5 3',
+          const lblSplit = el('text', {
+            x: sp.x * U, y: sp.y * U - 12,
+            'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700,
+            fill: '#dc2626', stroke: this.nightMode ? '#0b111a' : '#ffffff', 'stroke-width': 2.8, 'paint-order': 'stroke',
           }, gDraft);
-          const lbl = el('text', { x: (x0 + w / 2) * U, y: (y0 + ht / 2) * U, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#0284c7' }, gDraft);
-          lbl.textContent = `${this.formatCadLength(w)} × ${this.formatCadLength(ht)}`;
+          lblSplit.textContent = `Dividir: ${this.formatCadLength(distA)} | ${this.formatCadLength(distB)}`;
         }
-        if (this.cadDraft.snap) {
-          el('circle', {
-            cx: this.cadDraft.snap.x * U, cy: this.cadDraft.snap.y * U, r: 5,
-            fill: '#f59e0b', stroke: '#fff', 'stroke-width': 1.5,
-          }, gDraft);
+
+        if (this.cadDraft) {
+          const s = this.cadDraft.start;
+          const h = this.cadDraft.hover || s;
+          if (this.cadDraft.tool === 'wall') {
+            const mode = this.cadDraft.mode || draftProps.wallCreateMode || 'two_points';
+            let previewWalls = [];
+            if (mode === 'parallel_offset' && this.cadDraft.sourceWall && WG) {
+              const sw = this.cadDraft.sourceWall;
+              const sb = WG.computeWallBasis(sw);
+              const cross = sb ? (sb.ux * (h.y - sb.sy) - sb.uy * (h.x - sb.sx)) : 1;
+              const side = cross >= 0 ? 1 : -1;
+              const pw = WG.buildParallelWall(sw, draftProps.offsetM, side, {
+                thickness: draftProps.thickness,
+                height: draftProps.height,
+                elevation: draftProps.elevation,
+                alignment: draftProps.alignment,
+                constructionSystemId: draftProps.constructionSystemId,
+                materialId: draftProps.materialId,
+              });
+              if (pw) previewWalls = [pw];
+              // Destacar parede origem
+              const srcPolys = WG.computeWallPolygons([sw]);
+              if (srcPolys[0] && srcPolys[0].polygon) {
+                el('polygon', {
+                  points: srcPolys[0].polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' '),
+                  fill: 'rgba(245, 158, 11, 0.25)', stroke: '#f59e0b', 'stroke-width': 2,
+                }, gDraft);
+              }
+            } else if (mode === 'rectangle' && WG && Math.abs(h.x - s.x) >= 0.10 && Math.abs(h.y - s.y) >= 0.10) {
+              previewWalls = WG.buildRectangleWalls(s, h, {
+                thickness: draftProps.thickness,
+                height: draftProps.height,
+                elevation: draftProps.elevation,
+                alignment: draftProps.alignment,
+                constructionSystemId: draftProps.constructionSystemId,
+                materialId: draftProps.materialId,
+              });
+            } else {
+              let endPt = h;
+              if (mode === 'length_angle' && WG && draftProps.lengthM >= 0.05) {
+                const ang = draftProps.angleDeg !== null
+                  ? draftProps.angleDeg
+                  : ((Math.atan2(h.y - s.y, h.x - s.x) * 180) / Math.PI);
+                endPt = WG.buildWallFromLengthAngle(s, draftProps.lengthM, Number.isFinite(ang) ? ang : 0).end;
+              }
+              if (Math.hypot(endPt.x - s.x, endPt.y - s.y) >= 0.02) {
+                previewWalls = [{
+                  id: '__preview__',
+                  start: s,
+                  end: endPt,
+                  thickness: draftProps.thickness,
+                  height: draftProps.height,
+                  elevation: draftProps.elevation,
+                  alignment: draftProps.alignment,
+                }];
+              }
+            }
+
+            if (previewWalls.length > 0 && WG) {
+              const prevPolys = WG.computeWallPolygons(previewWalls);
+              for (let pi = 0; pi < prevPolys.length; pi++) {
+                const pw = previewWalls[pi];
+                const pp = prevPolys[pi];
+                if (pp && pp.polygon && pp.polygon.length >= 4) {
+                  el('polygon', {
+                    points: pp.polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' '),
+                    fill: 'rgba(56, 189, 248, 0.35)', stroke: '#0284c7', 'stroke-width': 1.8, 'stroke-dasharray': '5 3',
+                  }, gDraft);
+                }
+                el('line', {
+                  x1: pw.start.x * U, y1: pw.start.y * U, x2: pw.end.x * U, y2: pw.end.y * U,
+                  stroke: '#f59e0b', 'stroke-width': 1.2, 'stroke-dasharray': '4 3',
+                }, gDraft);
+              }
+            }
+
+            if (s) {
+              el('circle', {
+                cx: s.x * U, cy: s.y * U, r: 4,
+                fill: '#38bdf8', stroke: '#fff', 'stroke-width': 1.2,
+              }, gDraft);
+            }
+
+            if (mode === 'rectangle') {
+              const rw = Math.abs(h.x - s.x), rh = Math.abs(h.y - s.y);
+              const lblR = el('text', {
+                x: ((s.x + h.x) / 2) * U, y: ((s.y + h.y) / 2) * U,
+                'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700,
+                fill: '#0284c7', stroke: this.nightMode ? '#0b111a' : '#ffffff', 'stroke-width': 2.8, 'paint-order': 'stroke',
+              }, gDraft);
+              lblR.textContent = `Retângulo ${this.formatCadLength(rw)} × ${this.formatCadLength(rh)}`;
+            } else if (mode === 'parallel_offset') {
+              const lblP = el('text', {
+                x: h.x * U, y: h.y * U - 12,
+                'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700,
+                fill: '#0284c7', stroke: this.nightMode ? '#0b111a' : '#ffffff', 'stroke-width': 2.8, 'paint-order': 'stroke',
+              }, gDraft);
+              lblP.textContent = `Offset ${this.formatCadLength(draftProps.offsetM)} · e=${(draftProps.thickness * 100).toFixed(0)}cm`;
+            } else if (previewWalls[0]) {
+              const pw = previewWalls[0];
+              const len = Math.hypot(pw.end.x - pw.start.x, pw.end.y - pw.start.y);
+              const ang = (Math.atan2(pw.end.y - pw.start.y, pw.end.x - pw.start.x) * 180) / Math.PI;
+              this._drawOrientedWallDim(
+                gDraft,
+                pw.start.x * U, pw.start.y * U, pw.end.x * U, pw.end.y * U,
+                `${this.formatCadLength(len)} · ${ang.toFixed(1)}° · e=${Math.round(draftProps.thickness * 100)}cm`,
+                { offset: (draftProps.thickness * U) / 2 + 13, fontSize: 11, fontWeight: 700, fill: '#0284c7', parentRotDeg: plRot }
+              );
+            }
+          } else if (this.cadDraft.tool === 'room') {
+            const x0 = Math.min(s.x, h.x), y0 = Math.min(s.y, h.y);
+            const w = Math.abs(h.x - s.x), ht = Math.abs(h.y - s.y);
+            el('rect', {
+              x: x0 * U, y: y0 * U, width: w * U, height: ht * U,
+              fill: 'rgba(56, 189, 248, 0.15)', stroke: '#38bdf8', 'stroke-width': 2, 'stroke-dasharray': '5 3',
+            }, gDraft);
+            const lbl = el('text', { x: (x0 + w / 2) * U, y: (y0 + ht / 2) * U, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#0284c7' }, gDraft);
+            lbl.textContent = `${this.formatCadLength(w)} × ${this.formatCadLength(ht)}`;
+          } else if (this.cadDraft.tool === 'move') {
+            const dx = h.x - s.x, dy = h.y - s.y;
+            el('line', {
+              x1: s.x * U, y1: s.y * U, x2: h.x * U, y2: h.y * U,
+              stroke: '#10b981', 'stroke-width': 1.8, 'stroke-dasharray': '4 3',
+            }, gDraft);
+            el('circle', { cx: s.x * U, cy: s.y * U, r: 4, fill: '#10b981', stroke: '#fff', 'stroke-width': 1.2 }, gDraft);
+            el('circle', { cx: h.x * U, cy: h.y * U, r: 4, fill: '#10b981', stroke: '#fff', 'stroke-width': 1.2 }, gDraft);
+            const selIds = this.state.selection ? this.state.selection.getSelectedIds() : [];
+            for (const sw of walls) {
+              if (!selIds.includes(sw.id)) continue;
+              const gw = { ...sw, start: { x: sw.start.x + dx, y: sw.start.y + dy }, end: { x: sw.end.x + dx, y: sw.end.y + dy } };
+              const gPolys = WG ? WG.computeWallPolygons([gw]) : null;
+              if (gPolys && gPolys[0] && gPolys[0].polygon) {
+                el('polygon', {
+                  points: gPolys[0].polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' '),
+                  fill: 'rgba(16, 185, 129, 0.28)', stroke: '#10b981', 'stroke-width': 1.5, 'stroke-dasharray': '4 3',
+                }, gDraft);
+              }
+            }
+            const lblMv = el('text', {
+              x: ((s.x + h.x) / 2) * U, y: ((s.y + h.y) / 2) * U - 10,
+              'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700,
+              fill: '#059669', stroke: this.nightMode ? '#0b111a' : '#ffffff', 'stroke-width': 2.6, 'paint-order': 'stroke',
+            }, gDraft);
+            lblMv.textContent = `Mover Δ (${dx.toFixed(2)}, ${dy.toFixed(2)}) m · d=${this.formatCadLength(Math.hypot(dx, dy))}`;
+          } else if ((this.cadDraft.tool === 'trim' || this.cadDraft.tool === 'extend') && this.cadDraft.boundaryWallId) {
+            const bw = walls.find((w) => w.id === this.cadDraft.boundaryWallId);
+            if (bw && WG) {
+              const bPolys = WG.computeWallPolygons([bw]);
+              if (bPolys[0] && bPolys[0].polygon) {
+                el('polygon', {
+                  points: bPolys[0].polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' '),
+                  fill: 'rgba(245, 158, 11, 0.35)', stroke: '#f59e0b', 'stroke-width': 2.2,
+                }, gDraft);
+              }
+            }
+          }
+          if (this.cadDraft.snap) {
+            el('circle', {
+              cx: this.cadDraft.snap.x * U, cy: this.cadDraft.snap.y * U, r: 5,
+              fill: '#f59e0b', stroke: '#fff', 'stroke-width': 1.5,
+            }, gDraft);
+          }
         }
       }
 
@@ -3131,27 +3603,57 @@
     }
 
     cancelDraft() {
-      if (this.cadDraft) {
+      if (this.cadDraft || this.cadHoverSplit) {
         this.cadDraft = null;
+        this.cadHoverSplit = null;
         this.render();
       }
     }
 
-    commitWallWithLength(lengthM) {
+    finishDraft() {
+      if (this.cadDraft) {
+        this.cadDraft = null;
+        this.render();
+        return true;
+      }
+      return false;
+    }
+
+    commitWallWithLength(lengthM, angleDeg = null) {
       const len = Number(lengthM);
       if (!this.cadDraft || this.cadDraft.tool !== 'wall' || !Number.isFinite(len) || len < 0.05) return false;
+      const draftProps = this._getWallDraftProps();
       const s = this.cadDraft.start;
       const h = this.cadDraft.hover || { x: s.x + 1, y: s.y };
-      const dx = h.x - s.x, dy = h.y - s.y;
-      const cur = Math.hypot(dx, dy);
-      const ux = cur > 1e-4 ? dx / cur : 1;
-      const uy = cur > 1e-4 ? dy / cur : 0;
-      const end = {
-        x: Math.round((s.x + ux * len) * 100) / 100,
-        y: Math.round((s.y + uy * len) * 100) / 100,
-      };
-      this.cadDraft = null;
-      if (this.cb.onCadAction) this.cb.onCadAction({ type: 'add_wall', start: s, end });
+      const WG = this._getWallGeometryApi();
+      let ang = Number(angleDeg);
+      if (!Number.isFinite(ang)) {
+        const dx = h.x - s.x, dy = h.y - s.y;
+        ang = Math.hypot(dx, dy) > 1e-4 ? (Math.atan2(dy, dx) * 180) / Math.PI : 0;
+      }
+      const res = WG
+        ? WG.buildWallFromLengthAngle(s, len, ang)
+        : {
+            start: s,
+            end: {
+              x: Math.round((s.x + Math.cos((ang * Math.PI) / 180) * len) * 1000) / 1000,
+              y: Math.round((s.y + Math.sin((ang * Math.PI) / 180) * len) * 1000) / 1000,
+            },
+          };
+      const mode = this.cadDraft.mode || draftProps.wallCreateMode || 'two_points';
+      if (mode === 'continuous' || mode === 'continue_wall') {
+        this.cadDraft = { tool: 'wall', mode: 'continuous', start: res.end, hover: res.end, snap: null };
+      } else {
+        this.cadDraft = null;
+      }
+      if (this.cb.onCadAction) {
+        this.cb.onCadAction({
+          type: 'add_wall',
+          start: res.start,
+          end: res.end,
+          ...draftProps,
+        });
+      }
       this.render();
       return true;
     }

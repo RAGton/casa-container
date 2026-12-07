@@ -34,6 +34,7 @@
       midpoint: true,
       intersection: true,
       alignment: true,
+      ortho: false,
       gridStep: 0.05,
       tolerancePx: 12,
       defaultToleranceM: 0.20,
@@ -184,6 +185,28 @@
         };
       }
 
+      // 4.5 Ortho / ângulo guiado a partir de draftStart quando ativado
+      if ((cfg.ortho || opts.ortho) && opts.draftStart) {
+        const sx = Number(opts.draftStart.x) || 0;
+        const sy = Number(opts.draftStart.y) || 0;
+        const dx = x - sx;
+        const dy = y - sy;
+        const r = Math.hypot(dx, dy);
+        if (r > 1e-4) {
+          const stepDeg = Number(opts.angleStepDeg) > 0 ? Number(opts.angleStepDeg) : 45;
+          const ang = Math.atan2(dy, dx);
+          const snappedAng = Math.round(ang / ((stepDeg * Math.PI) / 180)) * ((stepDeg * Math.PI) / 180);
+          const ox = round3(sx + Math.cos(snappedAng) * r);
+          const oy = round3(sy + Math.sin(snappedAng) * r);
+          return {
+            point: { x: ox, y: oy },
+            snapped: true,
+            type: 'ortho',
+            indicator: { x: ox, y: oy, type: 'ortho', label: `Orto (${Math.round((snappedAng * 180) / Math.PI)}°)` },
+          };
+        }
+      }
+
       // 5. Grid fallback
       if (cfg.grid) {
         const gx = round3(Math.round(x / cfg.gridStep) * cfg.gridStep);
@@ -204,6 +227,29 @@
       };
     }
 
+    function findWallPoint(rawPt, level, maxDistM) {
+      const x = Number(rawPt && rawPt.x) || 0;
+      const y = Number(rawPt && rawPt.y) || 0;
+      const limit = Number(maxDistM) > 0 ? Number(maxDistM) : 0.35;
+      const walls = level && level.entities && Array.isArray(level.entities.walls) ? level.entities.walls : [];
+      let best = null;
+      for (const w of walls) {
+        const vx = w.end.x - w.start.x;
+        const vy = w.end.y - w.start.y;
+        const len2 = vx * vx + vy * vy;
+        if (len2 < 1e-6) continue;
+        const len = Math.sqrt(len2);
+        const t = Math.max(0, Math.min(1, ((x - w.start.x) * vx + (y - w.start.y) * vy) / len2));
+        const px = round3(w.start.x + t * vx);
+        const py = round3(w.start.y + t * vy);
+        const dist = Math.hypot(x - px, y - py);
+        if (dist <= limit && (!best || dist < best.dist)) {
+          best = { wall: w, point: { x: px, y: py }, distanceAlongM: round3(t * len), dist };
+        }
+      }
+      return best;
+    }
+
     return {
       setMasterEnabled,
       isEnabled,
@@ -213,6 +259,7 @@
       computeWorldTolerance,
       getConfig,
       snapPoint,
+      findWallPoint,
     };
   }
 

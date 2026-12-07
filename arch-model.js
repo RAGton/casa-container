@@ -95,15 +95,28 @@
 
     const thickness = Number(i.thickness) > 0 ? Number(i.thickness) : 0.15;
     const height = Number(i.height) > 0 ? Number(i.height) : 2.9;
+    const rawAlign = String(i.alignment || 'center').toLowerCase();
+    const alignment = (rawAlign === 'interior' || rawAlign === 'exterior') ? rawAlign : 'center';
+    const elevation = Number.isFinite(Number(i.elevation)) ? round3(Number(i.elevation)) : 0;
 
     return {
       id: i.id || makeId('wall'),
       start: { x: round3(sx), y: round3(sy) },
       end: { x: round3(ex), y: round3(ey) },
-      thickness: round2(thickness),
+      thickness: round3(thickness),
       height: round2(height),
+      elevation,
+      alignment,
       constructionSystemId: String(i.constructionSystemId || 'alvenaria'),
       materialId: String(i.materialId || 'reboco_branco'),
+      finishInteriorId: i.finishInteriorId ? String(i.finishInteriorId) : null,
+      finishExteriorId: i.finishExteriorId ? String(i.finishExteriorId) : null,
+      structural: i.structural && typeof i.structural === 'object'
+        ? {
+            loadBearing: Boolean(i.structural.loadBearing),
+            insulationType: i.structural.insulationType ? String(i.structural.insulationType) : null,
+          }
+        : { loadBearing: false, insulationType: null },
       assemblyId: i.assemblyId ? String(i.assemblyId) : null,
       assemblyParams: i.assemblyParams && typeof i.assemblyParams === 'object'
         ? JSON.parse(JSON.stringify(i.assemblyParams))
@@ -818,6 +831,13 @@
       const ents = lvl && lvl.entities;
       if (!ents) continue;
       for (const w of ents.walls || []) {
+        const gObj = typeof globalThis !== 'undefined' ? globalThis : null;
+        const WG = (gObj && gObj.CasaWallGeometry) || (typeof require === 'function' ? (() => { try { return require('./geometry/wall-geometry.js'); } catch (_) { return null; } })() : null);
+        const basis = WG && typeof WG.computeWallBasis === 'function' ? WG.computeWallBasis(w) : null;
+        if (basis) {
+          pts.push(basis.leftFace[0], basis.leftFace[1], basis.rightFace[0], basis.rightFace[1]);
+          continue;
+        }
         const dx = w.end.x - w.start.x;
         const dy = w.end.y - w.start.y;
         const len = Math.hypot(dx, dy);

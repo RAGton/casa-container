@@ -8,6 +8,7 @@
     let CasaCostEngine = null;
     let CasaMaterialIntelligence = null;
     let CasaCompras = null;
+    let CasaWallGeometry = null;
     try { CasaArchModel = require('../arch-model.js'); } catch (_) {}
     try { CasaCommandManager = require('../command-manager.js'); } catch (_) {}
     try { CasaComponentRegistry = require('../construction/component-registry.js'); } catch (_) {}
@@ -16,6 +17,7 @@
     try { CasaCostEngine = require('../engineering/cost-engine.js'); } catch (_) {}
     try { CasaMaterialIntelligence = require('../construction/material-intelligence.js'); } catch (_) {}
     try { CasaCompras = require('../compras.js'); } catch (_) {}
+    try { CasaWallGeometry = require('../geometry/wall-geometry.js'); } catch (_) {}
     module.exports = factory({
       CasaArchModel,
       CasaCommandManager,
@@ -25,6 +27,7 @@
       CasaCostEngine,
       CasaMaterialIntelligence,
       CasaCompras,
+      CasaWallGeometry,
     });
   } else {
     root.CasaAITools = factory({
@@ -36,6 +39,7 @@
       CasaCostEngine: root.CasaCostEngine || null,
       CasaMaterialIntelligence: root.CasaMaterialIntelligence || null,
       CasaCompras: root.CasaCompras || null,
+      CasaWallGeometry: root.CasaWallGeometry || null,
     });
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (deps) {
@@ -181,6 +185,139 @@
         required: ['title', 'entityType', 'entityId', 'action', 'payload'],
       },
     },
+    {
+      name: 'inspect_wall_geometry',
+      description: 'Inspeciona linha de referência, eixo central, faces esquerda/direita, polígono real e junções (L, T, cruzamentos) de uma parede ou de todas.',
+      parameters: {
+        type: 'object',
+        properties: { wallId: { type: 'string' } },
+      },
+    },
+    {
+      name: 'create_wall',
+      description: 'Prepara proposta (requer aprovação) para criar parede paramétrica com alinhamento, espessura, altura, elevação e sistema construtivo.',
+      parameters: {
+        type: 'object',
+        properties: {
+          start: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+          end: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+          lengthM: { type: 'number' },
+          angleDeg: { type: 'number' },
+          thickness: { type: 'number' },
+          height: { type: 'number' },
+          elevation: { type: 'number' },
+          alignment: { type: 'string', enum: ['center', 'interior', 'exterior'] },
+          constructionSystemId: { type: 'string' },
+          materialId: { type: 'string' },
+          rationale: { type: 'string' },
+        },
+        required: ['start'],
+      },
+    },
+    {
+      name: 'create_wall_rectangle',
+      description: 'Prepara proposta (requer aprovação) para criar 4 paredes conectadas formando retângulo.',
+      parameters: {
+        type: 'object',
+        properties: {
+          p1: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+          p2: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] },
+          thickness: { type: 'number' },
+          height: { type: 'number' },
+          alignment: { type: 'string', enum: ['center', 'interior', 'exterior'] },
+          constructionSystemId: { type: 'string' },
+          rationale: { type: 'string' },
+        },
+        required: ['p1', 'p2'],
+      },
+    },
+    {
+      name: 'create_parallel_wall',
+      description: 'Prepara proposta (requer aprovação) para criar parede paralela a uma parede existente a um offset em metros.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourceWallId: { type: 'string' },
+          offsetM: { type: 'number' },
+          side: { type: 'number', enum: [1, -1] },
+          rationale: { type: 'string' },
+        },
+        required: ['sourceWallId', 'offsetM'],
+      },
+    },
+    {
+      name: 'update_wall',
+      description: 'Prepara proposta (requer aprovação) para editar parâmetros geométricos/construtivos de uma parede.',
+      parameters: {
+        type: 'object',
+        properties: {
+          wallId: { type: 'string' },
+          length: { type: 'number' },
+          thickness: { type: 'number' },
+          height: { type: 'number' },
+          elevation: { type: 'number' },
+          alignment: { type: 'string', enum: ['center', 'interior', 'exterior'] },
+          constructionSystemId: { type: 'string' },
+          materialId: { type: 'string' },
+          finishInteriorId: { type: 'string' },
+          finishExteriorId: { type: 'string' },
+          structural: { type: 'object' },
+          rationale: { type: 'string' },
+        },
+        required: ['wallId'],
+      },
+    },
+    {
+      name: 'move_wall',
+      description: 'Prepara proposta (requer aprovação) para transladar uma parede por (dx, dy) em metros.',
+      parameters: {
+        type: 'object',
+        properties: { wallId: { type: 'string' }, dx: { type: 'number' }, dy: { type: 'number' }, rationale: { type: 'string' } },
+        required: ['wallId', 'dx', 'dy'],
+      },
+    },
+    {
+      name: 'rotate_wall',
+      description: 'Prepara proposta (requer aprovação) para rotacionar uma parede por angleDeg graus.',
+      parameters: {
+        type: 'object',
+        properties: { wallId: { type: 'string' }, angleDeg: { type: 'number' }, pivot: { type: 'object' }, rationale: { type: 'string' } },
+        required: ['wallId', 'angleDeg'],
+      },
+    },
+    {
+      name: 'split_wall',
+      description: 'Prepara proposta (requer aprovação) para dividir parede preservando aberturas hospedadas.',
+      parameters: {
+        type: 'object',
+        properties: { wallId: { type: 'string' }, splitPoint: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] }, rationale: { type: 'string' } },
+        required: ['wallId', 'splitPoint'],
+      },
+    },
+    {
+      name: 'merge_walls',
+      description: 'Prepara proposta (requer aprovação) para unir duas paredes colineares conectadas preservando aberturas.',
+      parameters: {
+        type: 'object',
+        properties: { wallIdA: { type: 'string' }, wallIdB: { type: 'string' }, rationale: { type: 'string' } },
+        required: ['wallIdA', 'wallIdB'],
+      },
+    },
+    {
+      name: 'trim_extend_wall',
+      description: 'Prepara proposta (requer aprovação) para aparar ou estender uma parede até uma parede limite.',
+      parameters: {
+        type: 'object',
+        properties: {
+          targetWallId: { type: 'string' },
+          boundaryWallId: { type: 'string' },
+          mode: { type: 'string', enum: ['trim', 'extend', 'auto'] },
+          clickPoint: { type: 'object' },
+          rationale: { type: 'string' },
+        },
+        required: ['targetWallId', 'boundaryWallId'],
+      },
+    },
   ];
 
   function resolveCtx(ctx) {
@@ -197,6 +334,7 @@
       commandManager: c.commandManager || null,
       commandApi: c.commandApi || deps.CasaCommandManager || null,
       archModelApi: c.archModelApi || deps.CasaArchModel || null,
+      wallGeometryApi: c.wallGeometryApi || deps.CasaWallGeometry || null,
       comprasApi: c.comprasApi || deps.CasaCompras || null,
       customPrices: c.customPrices && typeof c.customPrices === 'object' ? c.customPrices : {},
       comprasEstado: c.comprasEstado && typeof c.comprasEstado === 'object' ? c.comprasEstado : {},
@@ -554,6 +692,239 @@
         };
       }
 
+      case 'inspect_wall_geometry': {
+        if (!c.archModel || !lvl) return { error: 'Nenhum projeto ArchModel ativo.' };
+        const walls = lvl.entities.walls || [];
+        const wg = c.wallGeometryApi;
+        if (!wg || typeof wg.computeWallPolygons !== 'function') {
+          return { error: 'CasaWallGeometry indisponível.' };
+        }
+        const polys = wg.computeWallPolygons(walls);
+        const openings = lvl.entities.openings || [];
+        const formatPoly = (p) => ({
+          wallId: p.wall.id,
+          alignment: p.alignment,
+          elevation: p.basis.elevation,
+          lengthM: Math.round(p.len * 1000) / 1000,
+          thicknessM: p.wall.thickness,
+          refStart: p.refStart,
+          refEnd: p.refEnd,
+          centerStart: p.centerStart,
+          centerEnd: p.centerEnd,
+          leftFace: p.leftFace,
+          rightFace: p.rightFace,
+          polygon: p.polygon,
+          startJointType: p.startJointType,
+          endJointType: p.endJointType,
+          startConnectedWallId: p.startConnectedWallId,
+          endConnectedWallId: p.endConnectedWallId,
+          crossings: p.crossings,
+          openings: openings.filter((o) => o.hostWallId === p.wall.id).map((o) => ({ id: o.id, type: o.type, position: o.position, width: o.width })),
+        });
+        if (a.wallId) {
+          const hit = polys.find((p) => p.wall.id === a.wallId);
+          if (!hit) return { error: `Parede não encontrada: ${a.wallId}` };
+          return formatPoly(hit);
+        }
+        return {
+          wallsCount: polys.length,
+          coincidentPairs: wg.detectCoincidentSegments(walls),
+          walls: polys.map(formatPoly),
+        };
+      }
+
+      case 'create_wall': {
+        if (!c.archModel || !lvl) return { error: 'Nenhum projeto ArchModel ativo.' };
+        const wg = c.wallGeometryApi;
+        let wallSpec;
+        try {
+          wallSpec = a.end
+            ? Object.assign({}, a)
+            : wg.buildWallFromLengthAngle(a.start, a.lengthM, a.angleDeg || 0, a);
+        } catch (err) {
+          return { error: err.message };
+        }
+        const chk = wg ? wg.validateWallGeometry(wallSpec) : { ok: true };
+        if (!chk.ok) return { error: chk.error };
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || 'Criar nova parede paramétrica'),
+          commandSpec: { kind: 'create_wall', levelId: lvl.id, wallInput: wallSpec },
+        };
+      }
+
+      case 'create_wall_rectangle': {
+        if (!c.archModel || !lvl || !c.wallGeometryApi) return { error: 'Projeto ou CasaWallGeometry indisponível.' };
+        let rectWalls;
+        try {
+          rectWalls = c.wallGeometryApi.buildRectangleWalls(a.p1, a.p2, {
+            thickness: a.thickness || 0.15,
+            height: a.height || 2.9,
+            elevation: a.elevation || 0,
+            alignment: a.alignment || 'center',
+            constructionSystemId: a.constructionSystemId || 'alvenaria',
+          });
+        } catch (err) {
+          return { error: err.message };
+        }
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || 'Criar retângulo de 4 paredes conectadas'),
+          commandSpec: { kind: 'create_walls_batch', levelId: lvl.id, walls: rectWalls },
+        };
+      }
+
+      case 'create_parallel_wall': {
+        if (!c.archModel || !lvl || !c.wallGeometryApi) return { error: 'Projeto ou CasaWallGeometry indisponível.' };
+        const { wall } = findWall(c.archModel, a.sourceWallId);
+        if (!wall) return { error: `Parede de referência não encontrada: ${a.sourceWallId}` };
+        let parallelSpec;
+        try {
+          parallelSpec = c.wallGeometryApi.buildParallelWall(wall, a.offsetM, a.side || 1, a);
+        } catch (err) {
+          return { error: err.message };
+        }
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || `Criar parede paralela a ${wall.id} com offset ${a.offsetM} m`),
+          commandSpec: { kind: 'create_wall', levelId: lvl.id, wallInput: parallelSpec },
+        };
+      }
+
+      case 'update_wall': {
+        if (!c.archModel || !lvl) return { error: 'Nenhum projeto ArchModel ativo.' };
+        const { wall } = findWall(c.archModel, a.wallId);
+        if (!wall) return { error: `Parede não encontrada: ${a.wallId}` };
+        const dims = {};
+        const patch = {};
+        for (const k of ['length', 'thickness', 'height', 'elevation', 'alignment']) {
+          if (a[k] !== undefined) dims[k] = a[k];
+        }
+        for (const k of ['constructionSystemId', 'materialId', 'finishInteriorId', 'finishExteriorId', 'structural']) {
+          if (a[k] !== undefined) patch[k] = a[k];
+        }
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || `Atualizar parâmetros da parede ${wall.id}`),
+          commandSpec: { kind: 'update_wall_full', levelId: lvl.id, wallId: wall.id, dims, patch },
+        };
+      }
+
+      case 'move_wall': {
+        if (!c.archModel || !lvl) return { error: 'Nenhum projeto ArchModel ativo.' };
+        const { wall } = findWall(c.archModel, a.wallId);
+        if (!wall) return { error: `Parede não encontrada: ${a.wallId}` };
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || `Mover parede ${wall.id}`),
+          commandSpec: { kind: 'move_wall', levelId: lvl.id, wallId: wall.id, dx: Number(a.dx) || 0, dy: Number(a.dy) || 0 },
+        };
+      }
+
+      case 'rotate_wall': {
+        if (!c.archModel || !lvl) return { error: 'Nenhum projeto ArchModel ativo.' };
+        const { wall } = findWall(c.archModel, a.wallId);
+        if (!wall) return { error: `Parede não encontrada: ${a.wallId}` };
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || `Rotacionar parede ${wall.id} em ${a.angleDeg}°`),
+          commandSpec: { kind: 'rotate_wall', levelId: lvl.id, wallId: wall.id, angleDeg: Number(a.angleDeg) || 0, pivot: a.pivot || null },
+        };
+      }
+
+      case 'split_wall': {
+        if (!c.archModel || !lvl || !c.wallGeometryApi) return { error: 'Projeto ou CasaWallGeometry indisponível.' };
+        const { wall } = findWall(c.archModel, a.wallId);
+        if (!wall) return { error: `Parede não encontrada: ${a.wallId}` };
+        try {
+          c.wallGeometryApi.computeSplitGeometry(wall, a.splitPoint, lvl.entities.openings);
+        } catch (err) {
+          return { error: err.message };
+        }
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || `Dividir parede ${wall.id}`),
+          commandSpec: { kind: 'split_wall', levelId: lvl.id, wallId: wall.id, splitPoint: a.splitPoint },
+        };
+      }
+
+      case 'merge_walls': {
+        if (!c.archModel || !lvl || !c.wallGeometryApi) return { error: 'Projeto ou CasaWallGeometry indisponível.' };
+        const wA = findWall(c.archModel, a.wallIdA).wall;
+        const wB = findWall(c.archModel, a.wallIdB).wall;
+        if (!wA || !wB) return { error: 'Paredes para união não encontradas.' };
+        try {
+          c.wallGeometryApi.computeMergeGeometry(wA, wB, lvl.entities.openings);
+        } catch (err) {
+          return { error: err.message };
+        }
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || `Unir paredes ${wA.id} e ${wB.id}`),
+          commandSpec: { kind: 'merge_walls', levelId: lvl.id, wallIdA: wA.id, wallIdB: wB.id },
+        };
+      }
+
+      case 'trim_extend_wall': {
+        if (!c.archModel || !lvl || !c.wallGeometryApi) return { error: 'Projeto ou CasaWallGeometry indisponível.' };
+        const target = findWall(c.archModel, a.targetWallId).wall;
+        const boundary = findWall(c.archModel, a.boundaryWallId).wall;
+        if (!target || !boundary) return { error: 'Parede alvo ou limite não encontrada.' };
+        try {
+          c.wallGeometryApi.computeTrimExtendGeometry(target, boundary, a.clickPoint || null, a.mode || 'auto', lvl.entities.openings);
+        } catch (err) {
+          return { error: err.message };
+        }
+        return {
+          schemaVersion: SCHEMA_VERSION,
+          proposalId: nextProposalId(),
+          status: 'pending_approval',
+          requiresApproval: true,
+          approved: false,
+          rationale: String(a.rationale || `Aparar/estender parede ${target.id} até ${boundary.id}`),
+          commandSpec: {
+            kind: 'trim_extend_wall',
+            levelId: lvl.id,
+            targetWallId: target.id,
+            boundaryWallId: boundary.id,
+            clickPoint: a.clickPoint || null,
+            mode: a.mode || 'auto',
+          },
+        };
+      }
+
       default:
         return { error: `Ferramenta desconhecida: ${toolName}` };
     }
@@ -581,9 +952,44 @@
     } else if (spec.kind === 'update_entity') {
       const target = { entityType: spec.entityType, entityId: spec.entityId };
       cmd = c.commandApi.createUpdateEntityCommand(c.archModel, target, spec.patch || spec.payload || {});
+    } else if (spec.kind === 'create_wall') {
+      cmd = c.commandApi.createAddWallCommand(c.archModel, spec.levelId, spec.wallInput, c.archModelApi);
+    } else if (spec.kind === 'create_walls_batch') {
+      const cmds = (spec.walls || []).map((w) => c.commandApi.createAddWallCommand(c.archModel, spec.levelId, w, c.archModelApi));
+      const tx = c.commandManager.runTransaction(cmds, { origin: 'ai', description: proposal.rationale || 'Criar paredes (IA)' });
+      return { applied: true, proposalId: proposal.proposalId, commandType: tx.type };
+    } else if (spec.kind === 'update_wall_full') {
+      const target = { entityType: 'wall', entityId: spec.wallId, levelId: spec.levelId };
+      const cmds = [];
+      if (spec.dims && Object.keys(spec.dims).length > 0) {
+        cmds.push(c.commandApi.createResizeEntityCommand(c.archModel, target, spec.dims, c.archModelApi));
+      }
+      if (spec.patch && Object.keys(spec.patch).length > 0) {
+        cmds.push(c.commandApi.createUpdateEntityCommand(c.archModel, target, spec.patch));
+      }
+      if (cmds.length === 1) {
+        cmd = cmds[0];
+      } else if (cmds.length > 1) {
+        const tx = c.commandManager.runTransaction(cmds, { origin: 'ai', description: proposal.rationale || 'Atualizar parede (IA)' });
+        return { applied: true, proposalId: proposal.proposalId, commandType: tx.type };
+      } else {
+        throw new Error('Nenhum campo para atualizar na parede.');
+      }
+    } else if (spec.kind === 'move_wall') {
+      const fakeSel = { getSelected: () => [{ entityType: 'wall', entityId: spec.wallId, levelId: spec.levelId || 'lvl_terreo' }] };
+      cmd = c.commandApi.createMoveEntityCommand(c.archModel, fakeSel, { dx: spec.dx, dy: spec.dy });
+    } else if (spec.kind === 'rotate_wall') {
+      cmd = c.commandApi.createRotateWallCommand(c.archModel, spec.levelId, spec.wallId, spec.angleDeg, spec.pivot, c.wallGeometryApi);
+    } else if (spec.kind === 'split_wall') {
+      cmd = c.commandApi.createSplitWallCommand(c.archModel, spec.levelId, spec.wallId, spec.splitPoint, c.archModelApi, c.wallGeometryApi);
+    } else if (spec.kind === 'merge_walls') {
+      cmd = c.commandApi.createMergeWallsCommand(c.archModel, spec.levelId, spec.wallIdA, spec.wallIdB, c.archModelApi, c.wallGeometryApi);
+    } else if (spec.kind === 'trim_extend_wall') {
+      cmd = c.commandApi.createTrimExtendWallCommand(c.archModel, spec.levelId, spec.targetWallId, spec.boundaryWallId, spec.clickPoint, spec.mode, c.archModelApi, c.wallGeometryApi);
     } else {
       throw new Error(`Tipo de comando não suportado na proposta: ${spec.kind}`);
     }
+    cmd.origin = 'ai';
     c.commandManager.execute(cmd);
     return { applied: true, proposalId: proposal.proposalId, commandType: cmd.type };
   }

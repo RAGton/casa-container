@@ -1800,6 +1800,7 @@ body.free-cad-mode .cad-only {
   gap: 3px;
   font-size: 11px;
   color: var(--text-muted);
+  min-width: 0;
 }
 
 .cad-span-2 {
@@ -1809,7 +1810,8 @@ body.free-cad-mode .cad-only {
 .cad-params-grid input,
 .cad-params-grid select,
 .cad-inline-row input,
-.inspector-edit-grid input {
+.inspector-edit-grid input,
+.inspector-edit-grid select {
   background: var(--bg-card);
   border: 1px solid var(--border);
   color: var(--text-main);
@@ -1819,6 +1821,12 @@ body.free-cad-mode .cad-only {
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.inspector-edit-grid select {
+  font-family: inherit;
 }
 
 .cad-params-grid input[type="text"] {
@@ -1839,7 +1847,7 @@ body.free-cad-mode .cad-only {
 
 .inspector-edit-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   margin-top: 8px;
 }
@@ -1850,6 +1858,7 @@ body.free-cad-mode .cad-only {
   gap: 3px;
   font-size: 11px;
   color: var(--text-muted);
+  min-width: 0;
 }
 
 /* Barra Esquerda de Ferramentas CAD (visível em modo free_cad no editor) */

@@ -352,6 +352,60 @@
           dataSource: comp.mass?.sourceRef || 'Referência fabricante',
           confidence: 'medium',
         });
+      } else if (layer.role === 'concreto_estrutural') {
+        const volPerM2 = Number(layer.volumePerM2) > 0 ? Number(layer.volumePerM2) : (Number(wall.thickness) || 0.14);
+        const grossM3 = round2(netAreaM2 * volPerM2);
+        const finalM3 = round2(grossM3 * (1 + wastePct));
+        const pack = comp.commercialPackSize || 1;
+        const purchase = computePurchaseQuantity(finalM3, 'm³', pack);
+        const kgPerUnit = comp.mass && Number(comp.mass.kgPerUnit);
+        const weightKg = Number.isFinite(kgPerUnit) ? round2(grossM3 * kgPerUnit) : null;
+        items.push({
+          componentId: comp.id,
+          name: comp.name,
+          category: comp.category,
+          role: 'Concreto estrutural moldado',
+          unit: 'm³',
+          grossQuantity: grossM3,
+          wastePct,
+          finalQuantity: finalM3,
+          commercialUnit: comp.commercialUnit,
+          commercialPackSize: pack,
+          calculatedCommercialQty: round2(finalM3 / pack),
+          purchaseQuantity: purchase,
+          estimatedWeightKg: weightKg,
+          formula: `netAreaM2 (${netAreaM2}) × ${volPerM2} m × (1 + ${(wastePct * 100).toFixed(0)}%)`,
+          inputs: { netAreaM2, volPerM2, wastePct },
+          assumptions: ['Volume líquido descontando aberturas + perda de lançamento.'],
+          dataSource: comp.mass?.sourceRef || 'ABNT NBR 6118',
+          confidence: 'medium',
+        });
+      } else if (layer.role === 'armadura_aco') {
+        const kgPerM2 = Number(layer.kgPerM2) > 0 ? Number(layer.kgPerM2) : 12;
+        const grossKg = round2(netAreaM2 * kgPerM2);
+        const finalKg = round2(grossKg * (1 + wastePct));
+        const pack = comp.commercialPackSize || 1;
+        const purchase = computePurchaseQuantity(finalKg, 'kg', pack);
+        items.push({
+          componentId: comp.id,
+          name: comp.name,
+          category: comp.category,
+          role: 'Armadura em aço CA-50',
+          unit: 'kg',
+          grossQuantity: grossKg,
+          wastePct,
+          finalQuantity: finalKg,
+          commercialUnit: comp.commercialUnit,
+          commercialPackSize: pack,
+          calculatedCommercialQty: round2(finalKg / pack),
+          purchaseQuantity: purchase,
+          estimatedWeightKg: grossKg,
+          formula: `netAreaM2 (${netAreaM2}) × ${kgPerM2} kg/m² × (1 + ${(wastePct * 100).toFixed(0)}%)`,
+          inputs: { netAreaM2, kgPerM2, wastePct },
+          assumptions: ['Taxa média de armação estrutural para paredes moldadas.'],
+          dataSource: comp.mass?.sourceRef || 'ABNT NBR 7480',
+          confidence: 'medium',
+        });
       } else {
         // Camadas de fechamento / chapa / pintura em área (m²)
         const sideCount = Number(layer.sideCount) > 0 ? Number(layer.sideCount) : 1;
