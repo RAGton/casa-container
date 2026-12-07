@@ -3047,3 +3047,93 @@ body.full-width-view .section-view {
   background: var(--bg-app);
   color: var(--text-main);
 }
+
+/* ============ HUD DE COORDENADAS CAD 2D (FASE 1) ============ */
+.cad-coord-hud {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 15;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(2, 6, 23, 0.28);
+  pointer-events: none;
+  flex-wrap: wrap;
+  max-width: calc(100% - 320px);
+}
+
+body.free-cad-mode .cad-coord-hud {
+  display: flex;
+}
+
+.cad-hud-snap {
+  pointer-events: auto;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.9);
+  color: #94a3b8;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cad-hud-snap.active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fbbf24;
+}
+
+.cad-hud-coords {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #f8fafc;
+}
+
+.cad-hud-draw {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #38bdf8;
+  border-left: 1px solid rgba(148, 163, 184, 0.28);
+  padding-left: 8px;
+}
+
+.cad-hud-type {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+}
+
+@media (max-width: 1180px) {
+  .cad-coord-hud {
+    bottom: 54px;
+    right: 12px;
+    left: auto;
+    max-width: calc(100% - 24px);
+  }
+}
+
+@media (max-width: 960px) {
+  .cad-coord-hud {
+    bottom: 56px;
+    right: 10px;
+    left: 10px;
+    max-width: none;
+    justify-content: space-between;
+  }
+}
+
+@media print {
+  .cad-coord-hud {
+    display: none !important;
+  }
+}

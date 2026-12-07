@@ -51,6 +51,8 @@
 
       this.dragState = null;
       this._lastDragMoved = false;
+      this._lastRect = null;
+      this._resizeObserver = null;
       this._buildSvg();
       this._bindEvents();
     }
@@ -138,35 +140,109 @@
       this.gScene = el('g', { id: 'sceneRoot' }, this.svg);
     }
 
+    _getTransformApi() {
+      return root.CasaViewportTransform || null;
+    }
+
+    _getSvgRect() {
+      if (!this.svg || typeof this.svg.getBoundingClientRect !== 'function') return null;
+      const r = this.svg.getBoundingClientRect();
+      if (!r || !(r.width > 0) || !(r.height > 0)) return null;
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    }
+
+    _getPlacement() {
+      return (this.archModel && this.archModel.site && this.archModel.site.placement) || null;
+    }
+
+    screenToWorld(clientX, clientY, opts) {
+      if (clientX && typeof clientX === 'object' && 'clientX' in clientX) {
+        opts = clientY;
+        clientY = clientX.clientY;
+        clientX = clientX.clientX;
+      }
+      const o = opts || {};
+      const rect = this._getSvgRect();
+      if (!rect) return { x: 0, y: 0, worldX: 0, worldY: 0, svgX: 0, svgY: 0 };
+      const placement = o.local === true ? this._getPlacement() : (o.placement || null);
+      const VT = this._getTransformApi();
+      if (VT) {
+        return VT.screenToWorld(clientX, clientY, this.vb, rect, {
+          unitsPerMeter: U,
+          preserveAspectRatio: 'xMidYMid meet',
+          placement,
+        });
+      }
+      const scale = Math.min(rect.width / this.vb.w, rect.height / this.vb.h);
+      const offsetX = (rect.width - this.vb.w * scale) / 2;
+      const offsetY = (rect.height - this.vb.h * scale) / 2;
+      const svgX = this.vb.x + (clientX - rect.left - offsetX) / scale;
+      const svgY = this.vb.y + (clientY - rect.top - offsetY) / scale;
+      return { x: svgX / U, y: svgY / U, worldX: svgX / U, worldY: svgY / U, svgX, svgY };
+    }
+
+    worldToScreen(x, y, opts) {
+      const o = opts || {};
+      const rect = this._getSvgRect();
+      if (!rect) return { clientX: 0, clientY: 0, svgX: 0, svgY: 0, worldX: 0, worldY: 0 };
+      const placement = o.local === true ? this._getPlacement() : (o.placement || null);
+      const VT = this._getTransformApi();
+      if (VT) {
+        return VT.worldToScreen(x, y, this.vb, rect, {
+          unitsPerMeter: U,
+          preserveAspectRatio: 'xMidYMid meet',
+          placement,
+        });
+      }
+      const scale = Math.min(rect.width / this.vb.w, rect.height / this.vb.h);
+      const offsetX = (rect.width - this.vb.w * scale) / 2;
+      const offsetY = (rect.height - this.vb.h * scale) / 2;
+      const svgX = x * U;
+      const svgY = y * U;
+      return {
+        clientX: rect.left + offsetX + (svgX - this.vb.x) * scale,
+        clientY: rect.top + offsetY + (svgY - this.vb.y) * scale,
+        svgX,
+        svgY,
+        worldX: x,
+        worldY: y,
+      };
+    }
+
     _clientToWorld(clientX, clientY) {
-      const rect = this.svg.getBoundingClientRect();
-      const nx = (clientX - rect.left) / rect.width;
-      const ny = (clientY - rect.top) / rect.height;
-      const svgX = this.vb.x + nx * this.vb.w;
-      const svgY = this.vb.y + ny * this.vb.h;
-      return { x: svgX / U, y: svgY / U, svgX, svgY };
+      return this.screenToWorld(clientX, clientY, { local: false });
     }
 
     _applyViewBox() {
-      this.svg.setAttribute('viewBox', `${this.vb.x.toFixed(1)} ${this.vb.y.toFixed(1)} ${this.vb.w.toFixed(1)} ${this.vb.h.toFixed(1)}`);
+      this.svg.setAttribute(
+        'viewBox',
+        `${this.vb.x.toFixed(4)} ${this.vb.y.toFixed(4)} ${this.vb.w.toFixed(4)} ${this.vb.h.toFixed(4)}`
+      );
+      const rect = this._getSvgRect();
+      if (rect) this._lastRect = rect;
     }
 
     zoomBy(factor, centerClientX, centerClientY) {
-      let cx = this.vb.x + this.vb.w / 2;
-      let cy = this.vb.y + this.vb.h / 2;
-      if (centerClientX !== undefined && centerClientY !== undefined) {
-        const pt = this._clientToWorld(centerClientX, centerClientY);
-        cx = pt.svgX;
-        cy = pt.svgY;
+      const rect = this._getSvgRect();
+      const VT = this._getTransformApi();
+      if (VT && rect) {
+        this.vb = VT.zoomViewBox(this.vb, rect, factor, centerClientX, centerClientY, {
+          unitsPerMeter: U,
+          preserveAspectRatio: 'xMidYMid meet',
+          minSpanM: 0.5,
+          maxSpanM: 180,
+        });
+        this._applyViewBox();
+        return;
       }
-      const newW = Math.max(260, Math.min(2800, this.vb.w * factor));
-      const newH = Math.max(380, Math.min(4000, this.vb.h * factor));
-      const rx = (cx - this.vb.x) / this.vb.w;
-      const ry = (cy - this.vb.y) / this.vb.h;
+      const cx = this.vb.x + this.vb.w / 2;
+      const cy = this.vb.y + this.vb.h / 2;
+      const newW = this.vb.w * factor;
+      const newH = this.vb.h * factor;
+      this.vb.x = cx - newW / 2;
+      this.vb.y = cy - newH / 2;
       this.vb.w = newW;
       this.vb.h = newH;
-      this.vb.x = cx - rx * newW;
-      this.vb.y = cy - ry * newH;
       this._applyViewBox();
     }
 
@@ -182,16 +258,29 @@
     }
 
     _getPxPerMeter() {
-      const rect = this.svg && typeof this.svg.getBoundingClientRect === 'function' ? this.svg.getBoundingClientRect() : null;
+      const rect = this._getSvgRect();
+      const VT = this._getTransformApi();
+      if (VT && rect) {
+        return VT.computeViewportMetrics(this.vb, rect, 'xMidYMid meet', U).pxPerMeter;
+      }
       if (rect && rect.width > 0 && this.vb && this.vb.w > 0) {
-        return (rect.width / this.vb.w) * U;
+        return (Math.min(rect.width / this.vb.w, rect.height / this.vb.h)) * U;
       }
       return U;
     }
 
     _snapBuildingPoint(pt, lvl) {
+      const round3 = (n) => Math.round(Number(n) * 1000) / 1000;
       const pxPerMeter = this._getPxPerMeter();
       if (this.snapEngine) {
+        if (typeof this.snapEngine.isEnabled === 'function' && !this.snapEngine.isEnabled()) {
+          return {
+            point: { x: round3(pt.x), y: round3(pt.y) },
+            snapped: false,
+            type: 'none',
+            indicator: null,
+          };
+        }
         if (typeof this.snapEngine.snapPoint === 'function') {
           return this.snapEngine.snapPoint(pt, lvl, { pxPerMeter });
         }
@@ -199,12 +288,14 @@
           const res = this.snapEngine.snap(pt, lvl, { pxPerMeter });
           if (res && res.point) return res;
           if (res && typeof res.x === 'number' && typeof res.y === 'number') {
-            return { point: res, indicator: null };
+            return { point: res, snapped: true, type: 'custom', indicator: null };
           }
         }
       }
       return {
-        point: { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 },
+        point: { x: round3(pt.x), y: round3(pt.y) },
+        snapped: false,
+        type: 'none',
         indicator: null,
       };
     }
@@ -233,9 +324,15 @@
     }
 
     _fitViewBoxToAspect(cx, cy, minW, minH) {
+      const rect = this._getSvgRect();
+      const VT = this._getTransformApi();
+      if (VT) {
+        this.vb = VT.fitViewBoxToAspect(cx, cy, minW, minH, rect);
+        this._applyViewBox();
+        return;
+      }
       let vbW = minW;
       let vbH = minH;
-      const rect = this.svg && typeof this.svg.getBoundingClientRect === 'function' ? this.svg.getBoundingClientRect() : null;
       if (rect && rect.width > 50 && rect.height > 50) {
         const aspect = rect.width / rect.height;
         if (vbW / vbH < aspect) {
@@ -253,96 +350,263 @@
       this._applyViewBox();
     }
 
-    resetView() {
-      if (this._isFreeCad()) {
-        if (this.archModel && this.archModel.site && this.archModel.site.lot) {
-          const lot = this.archModel.site.lot;
-          const padX = 1.2;
-          const padTop = 1.6;
-          const padBot = 2.0;
-          const minW = (lot.width + padX * 2) * U;
-          const minH = (lot.length + padTop + padBot) * U;
-          const cx = (lot.width * U) / 2;
-          const cy = ((lot.length + padBot - padTop) * U) / 2;
-          this._fitViewBoxToAspect(cx, cy, minW, minH);
-          return;
-        }
-
-        // Sem terreno (site === null): enquadrar geometria real ou janela limpa centrada em (0, 0)
-        let minX = Infinity;
-        let minY = Infinity;
-        let maxX = -Infinity;
-        let maxY = -Infinity;
-        const expand = (x, y) => {
-          if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-          if (x < minX) minX = x;
-          if (y < minY) minY = y;
-          if (x > maxX) maxX = x;
-          if (y > maxY) maxY = y;
-        };
-
-        const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
-        if (lvl && lvl.entities) {
-          for (const w of lvl.entities.walls || []) {
-            if (w && w.start) expand(Number(w.start.x), Number(w.start.y));
-            if (w && w.end) expand(Number(w.end.x), Number(w.end.y));
-          }
-          for (const r of lvl.entities.rooms || []) {
-            for (const p of (r && r.boundary) || []) {
-              if (p) expand(Number(p.x), Number(p.y));
-            }
-          }
-          for (const f of lvl.entities.furniture || []) {
-            if (!f || !f.position) continue;
-            const fx = Number(f.position.x);
-            const fy = Number(f.position.y);
-            const hw = (Number(f.dimensions && f.dimensions.w) || 0.8) / 2;
-            const hh = (Number(f.dimensions && f.dimensions.h) || 0.8) / 2;
-            if (Number.isFinite(fx) && Number.isFinite(fy)) {
-              expand(fx - hw, fy - hh);
-              expand(fx + hw, fy + hh);
-            }
-          }
-        }
-
-        if (Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY)) {
-          const spanX = Math.max(2.0, maxX - minX);
-          const spanY = Math.max(2.0, maxY - minY);
-          const margin = Math.max(1.2, Math.max(spanX, spanY) * 0.18);
-          const cx = ((minX + maxX) / 2) * U;
-          const cy = ((minY + maxY) / 2) * U;
-          this._fitViewBoxToAspect(cx, cy, (spanX + margin * 2) * U, (spanY + margin * 2) * U);
-          return;
-        }
-
-        // Projeto completamente vazio: -6 m a +6 m em X e -4 m a +4 m em Y centrado em (0, 0)
-        this._fitViewBoxToAspect(0, 0, 12 * U, 8 * U);
-        return;
-      }
-      this.vb = Object.assign({}, this.defaultVB);
-      this._applyViewBox();
-    }
-
-    _clientToBuilding(clientX, clientY) {
-      if (clientX && typeof clientX === 'object' && 'clientX' in clientX) {
-        clientY = clientX.clientY;
-        clientX = clientX.clientX;
-      }
-      const pt = this._clientToWorld(clientX, clientY);
-      const pl = this.archModel && this.archModel.site && this.archModel.site.placement;
-      if (!pl) return pt;
-      const dx = pt.x - (Number(pl.x) || 0);
-      const dy = pt.y - (Number(pl.y) || 0);
-      const rad = -((Number(pl.rotationDeg) || 0) * Math.PI) / 180;
+    _localToWorldPt(lx, ly, pl) {
+      const x = Number(lx);
+      const y = Number(ly);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      if (!pl) return { x, y };
+      const rad = ((Number(pl.rotationDeg) || 0) * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
       return {
-        x: dx * cos - dy * sin,
-        y: dx * sin + dy * cos,
+        x: (Number(pl.x) || 0) + x * cos - y * sin,
+        y: (Number(pl.y) || 0) + x * sin + y * cos,
       };
     }
 
+    _computeBuildingBoundsWorld() {
+      const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
+      if (!lvl || !lvl.entities) return null;
+      const pl = this._getPlacement();
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      let hasAny = false;
+      const expandLocal = (lx, ly) => {
+        const w = this._localToWorldPt(lx, ly, pl);
+        if (!w) return;
+        hasAny = true;
+        if (w.x < minX) minX = w.x;
+        if (w.y < minY) minY = w.y;
+        if (w.x > maxX) maxX = w.x;
+        if (w.y > maxY) maxY = w.y;
+      };
+      for (const w of lvl.entities.walls || []) {
+        if (w && w.start) expandLocal(w.start.x, w.start.y);
+        if (w && w.end) expandLocal(w.end.x, w.end.y);
+      }
+      for (const r of lvl.entities.rooms || []) {
+        for (const p of (r && r.boundary) || []) {
+          if (p) expandLocal(p.x, p.y);
+        }
+      }
+      for (const f of lvl.entities.furniture || []) {
+        if (!f || !f.position) continue;
+        const fx = Number(f.position.x);
+        const fy = Number(f.position.y);
+        const hw = (Number(f.dimensions && f.dimensions.w) || 0.8) / 2;
+        const hh = (Number(f.dimensions && f.dimensions.h) || 0.8) / 2;
+        if (Number.isFinite(fx) && Number.isFinite(fy)) {
+          expandLocal(fx - hw, fy - hh);
+          expandLocal(fx + hw, fy + hh);
+        }
+      }
+      return hasAny ? { minX, minY, maxX, maxY } : null;
+    }
+
+    _computeLotBoundsWorld() {
+      const lot = this.archModel && this.archModel.site && this.archModel.site.lot;
+      if (!lot || !(Number(lot.width) > 0) || !(Number(lot.length) > 0)) return null;
+      return {
+        minX: 0,
+        minY: 0,
+        maxX: Number(lot.width),
+        maxY: Number(lot.length),
+      };
+    }
+
+    _computeAllBoundsWorld() {
+      const b = this._computeBuildingBoundsWorld();
+      const l = this._computeLotBoundsWorld();
+      const site = this.archModel && this.archModel.site;
+      const exts = (site && Array.isArray(site.elements)) ? site.elements : [];
+      if (!b && !l && exts.length === 0) return null;
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const merge = (box) => {
+        if (!box) return;
+        if (box.minX < minX) minX = box.minX;
+        if (box.minY < minY) minY = box.minY;
+        if (box.maxX > maxX) maxX = box.maxX;
+        if (box.maxY > maxY) maxY = box.maxY;
+      };
+      merge(b);
+      merge(l);
+      for (const ext of exts) {
+        const ex = Number(ext.x), ey = Number(ext.y);
+        const ew = Number(ext.width) || 0, elen = Number(ext.length) || 0;
+        if (Number.isFinite(ex) && Number.isFinite(ey)) {
+          merge({ minX: ex, minY: ey, maxX: ex + ew, maxY: ey + elen });
+        }
+      }
+      return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+    }
+
+    fitBuilding() {
+      const rect = this._getSvgRect();
+      const VT = this._getTransformApi();
+      const b = this._computeBuildingBoundsWorld();
+      if (b) {
+        if (VT) {
+          this.vb = VT.fitBoundsToViewport(b, rect, {
+            unitsPerMeter: U,
+            paddingRatio: 0.14,
+            minMarginM: 1.0,
+            minSpanM: 2.0,
+          });
+          this._applyViewBox();
+        } else {
+          const spanX = Math.max(2.0, b.maxX - b.minX);
+          const spanY = Math.max(2.0, b.maxY - b.minY);
+          const margin = Math.max(1.0, Math.max(spanX, spanY) * 0.14);
+          this._fitViewBoxToAspect(((b.minX + b.maxX) / 2) * U, ((b.minY + b.maxY) / 2) * U, (spanX + margin * 2) * U, (spanY + margin * 2) * U);
+        }
+        return;
+      }
+      const l = this._computeLotBoundsWorld();
+      if (l) {
+        this.fitLot();
+        return;
+      }
+      this._fitViewBoxToAspect(0, 0, 12 * U, 8 * U);
+    }
+
+    fitLot() {
+      const l = this._computeLotBoundsWorld();
+      if (!l) {
+        this.fitBuilding();
+        return;
+      }
+      const rect = this._getSvgRect();
+      const VT = this._getTransformApi();
+      if (VT) {
+        this.vb = VT.fitBoundsToViewport(l, rect, {
+          unitsPerMeter: U,
+          paddingRatio: 0.08,
+          minMarginM: 1.4,
+          minSpanM: 4.0,
+        });
+        this._applyViewBox();
+        return;
+      }
+      const cx = (l.maxX * U) / 2;
+      const cy = (l.maxY * U) / 2;
+      this._fitViewBoxToAspect(cx, cy, (l.maxX + 2.8) * U, (l.maxY + 3.2) * U);
+    }
+
+    fitAll() {
+      const all = this._computeAllBoundsWorld();
+      if (!all) {
+        this.fitBuilding();
+        return;
+      }
+      const rect = this._getSvgRect();
+      const VT = this._getTransformApi();
+      if (VT) {
+        this.vb = VT.fitBoundsToViewport(all, rect, {
+          unitsPerMeter: U,
+          paddingRatio: 0.08,
+          minMarginM: 1.4,
+          minSpanM: 4.0,
+        });
+        this._applyViewBox();
+        return;
+      }
+      this._fitViewBoxToAspect(((all.minX + all.maxX) / 2) * U, ((all.minY + all.maxY) / 2) * U, (all.maxX - all.minX + 3) * U, (all.maxY - all.minY + 3) * U);
+    }
+
+    resetView(mode) {
+      if (this._isFreeCad()) {
+        if (mode === 'lot') {
+          this.fitLot();
+          return;
+        }
+        if (mode === 'all') {
+          this.fitAll();
+          return;
+        }
+        // Padrão prioriza a construção (se não houver geometria mas houver lote, fitLot)
+        this.fitBuilding();
+        return;
+      }
+      const cx = this.defaultVB.x + this.defaultVB.w / 2;
+      const cy = this.defaultVB.y + this.defaultVB.h / 2;
+      this._fitViewBoxToAspect(cx, cy, this.defaultVB.w, this.defaultVB.h);
+    }
+
+    _clientToBuilding(clientX, clientY) {
+      return this.screenToWorld(clientX, clientY, { local: true });
+    }
+
+    _emitPointerHud(rawPt, snapRes) {
+      if (typeof this.cb.onPointerHud !== 'function') return;
+      if (!this._isFreeCad()) return;
+      const pt = (snapRes && snapRes.point) || rawPt || { x: 0, y: 0 };
+      const draft = this.cadDraft;
+      const isDrawing = Boolean(draft && draft.start);
+      let distance = null;
+      let dx = null;
+      let dy = null;
+      let angleDeg = null;
+      if (isDrawing) {
+        dx = pt.x - draft.start.x;
+        dy = pt.y - draft.start.y;
+        distance = Math.hypot(dx, dy);
+        angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      }
+      this.cb.onPointerHud({
+        x: pt.x,
+        y: pt.y,
+        rawX: rawPt ? rawPt.x : pt.x,
+        rawY: rawPt ? rawPt.y : pt.y,
+        snapped: Boolean(snapRes && snapRes.snapped),
+        snapType: (snapRes && snapRes.type) || 'none',
+        snapLabel: (snapRes && snapRes.indicator && snapRes.indicator.label) || '',
+        snapEnabled: Boolean(this.snapEngine && typeof this.snapEngine.isEnabled === 'function' ? this.snapEngine.isEnabled() : this.snapEngine),
+        drawing: isDrawing,
+        draftTool: draft ? draft.tool : null,
+        start: isDrawing ? draft.start : null,
+        distance,
+        dx,
+        dy,
+        angleDeg,
+        pxPerMeter: this._getPxPerMeter(),
+      });
+    }
+
+    destroy() {
+      if (this._resizeObserver) {
+        try { this._resizeObserver.disconnect(); } catch (_) {}
+        this._resizeObserver = null;
+      }
+    }
+
     _bindEvents() {
+      if (typeof ResizeObserver === 'function' && this.host) {
+        this._resizeObserver = new ResizeObserver(() => {
+          const rect = this._getSvgRect();
+          if (!rect || rect.width <= 50 || rect.height <= 50) return;
+          if (
+            this._lastRect &&
+            Math.abs(rect.width - this._lastRect.width) < 0.5 &&
+            Math.abs(rect.height - this._lastRect.height) < 0.5 &&
+            Math.abs(rect.left - this._lastRect.left) < 0.5 &&
+            Math.abs(rect.top - this._lastRect.top) < 0.5
+          ) {
+            return;
+          }
+          const VT = this._getTransformApi();
+          if (VT) {
+            this.vb = VT.syncViewBoxToResize(this.vb, this._lastRect, rect, {
+              unitsPerMeter: U,
+              preserveAspectRatio: 'xMidYMid meet',
+            });
+            this._applyViewBox();
+          } else {
+            this._lastRect = rect;
+          }
+        });
+        this._resizeObserver.observe(this.host);
+      }
+
       this.svg.addEventListener('wheel', (e) => {
         e.preventDefault();
         const factor = e.deltaY > 0 ? 1.12 : 0.89;
@@ -353,6 +617,7 @@
         if (this.cadDraft) {
           e.preventDefault();
           this.cadDraft = null;
+          this._emitPointerHud(this._clientToBuilding(e), null);
           this.render();
         }
       });
@@ -372,6 +637,7 @@
             if (tool === 'wall' || tool === 'room') {
               if (!this.cadDraft || this.cadDraft.tool !== tool) {
                 this.cadDraft = { tool, start: snapRes.point, hover: snapRes.point, snap: snapRes.indicator };
+                this._emitPointerHud(pt, snapRes);
                 this.render();
               } else {
                 const s = this.cadDraft.start;
@@ -389,6 +655,7 @@
                     });
                   }
                 }
+                this._emitPointerHud(pt, snapRes);
                 this.render();
               }
               return;
@@ -475,8 +742,7 @@
           type: 'pan',
           startClientX: e.clientX,
           startClientY: e.clientY,
-          origVBX: this.vb.x,
-          origVBY: this.vb.y,
+          origVB: { x: this.vb.x, y: this.vb.y, w: this.vb.w, h: this.vb.h },
           roomId: roomEl ? roomEl.getAttribute('data-room-id') : null,
           entityType: entityEl ? entityEl.getAttribute('data-entity-type') : null,
           entityId: entityEl ? entityEl.getAttribute('data-entity-id') : null,
@@ -485,21 +751,34 @@
       });
 
       this.svg.addEventListener('pointermove', (e) => {
-        if (this.cadDraft && this._isFreeCad()) {
+        const isFreeCad = this._isFreeCad();
+        const lvl = isFreeCad && this.archModel && this.archModel.levels ? this.archModel.levels[0] : null;
+        if (isFreeCad && !this.dragState) {
           const pt = this._clientToBuilding(e);
-          const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
           const snapRes = this._snapBuildingPoint(pt, lvl);
-          this.cadDraft.hover = snapRes.point;
-          this.cadDraft.snap = snapRes.indicator;
-          this.render();
+          this._emitPointerHud(pt, snapRes);
+
+          if (this.cadDraft) {
+            this.cadDraft.hover = snapRes.point;
+            this.cadDraft.snap = snapRes.indicator;
+            this.render();
+            return;
+          }
+
+          if (this._isMeasureActive()) {
+            this.measureHover = snapRes.point;
+            this.measureSnap = snapRes.indicator || null;
+            this._renderMeasureOverlay();
+            return;
+          }
           return;
         }
 
         if (this._isMeasureActive()) {
-          if (this._isFreeCad()) {
+          if (isFreeCad) {
             const pt = this._clientToBuilding(e);
-            const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
             const snapRes = this._snapBuildingPoint(pt, lvl);
+            this._emitPointerHud(pt, snapRes);
             this.measureHover = snapRes.point;
             this.measureSnap = snapRes.indicator || null;
             this._renderMeasureOverlay();
@@ -534,10 +813,23 @@
               try { this.svg.setPointerCapture(e.pointerId); } catch (_) {}
             }
             this.dragState.moved = true;
-            const rect = this.svg.getBoundingClientRect();
-            this.vb.x = this.dragState.origVBX - (dxPx / rect.width) * this.vb.w;
-            this.vb.y = this.dragState.origVBY - (dyPx / rect.height) * this.vb.h;
+            const rect = this._getSvgRect();
+            const VT = this._getTransformApi();
+            if (VT && rect) {
+              this.vb = VT.panViewBox(this.dragState.origVB, rect, dxPx, dyPx, {
+                unitsPerMeter: U,
+                preserveAspectRatio: 'xMidYMid meet',
+              });
+            } else if (rect) {
+              this.vb.x = this.dragState.origVB.x - (dxPx / rect.width) * this.dragState.origVB.w;
+              this.vb.y = this.dragState.origVB.y - (dyPx / rect.height) * this.dragState.origVB.h;
+            }
             this._applyViewBox();
+            if (isFreeCad) {
+              const pt = this._clientToBuilding(e);
+              const snapRes = this._snapBuildingPoint(pt, lvl);
+              this._emitPointerHud(pt, snapRes);
+            }
           }
         }
       });
@@ -2563,14 +2855,19 @@
             x1: s.x * U, y1: s.y * U, x2: h.x * U, y2: h.y * U,
             stroke: '#38bdf8', 'stroke-width': 0.15 * U, 'stroke-dasharray': '6 4', opacity: 0.85,
           }, gDraft);
+          el('circle', {
+            cx: s.x * U, cy: s.y * U, r: 4,
+            fill: '#38bdf8', stroke: '#fff', 'stroke-width': 1.2,
+          }, gDraft);
           const len = Math.hypot(h.x - s.x, h.y - s.y);
+          const ang = (Math.atan2(h.y - s.y, h.x - s.x) * 180) / Math.PI;
           this._drawOrientedWallDim(
             gDraft,
             s.x * U,
             s.y * U,
             h.x * U,
             h.y * U,
-            this.formatCadLength(len),
+            `${this.formatCadLength(len)} · ${ang.toFixed(1)}°`,
             { offset: 0.15 * U / 2 + 12, fontSize: 11, fontWeight: 700, fill: '#0284c7' }
           );
         } else if (this.cadDraft.tool === 'room') {

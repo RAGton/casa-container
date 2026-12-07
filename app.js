@@ -582,7 +582,62 @@ import { Renderer3D } from './renderer3d.js?v=30';
     btnPaletteReset: document.getElementById('btnPaletteReset'),
   };
 
+  function fmtHudMeters(val) {
+    const n = Number(val);
+    return (Number.isFinite(n) ? n : 0).toFixed(3).replace('.', ',');
+  }
+
+  function syncSnapButtonUi() {
+    const btn = document.getElementById('btnToggleSnap');
+    const enabled = snapEngine && typeof snapEngine.isEnabled === 'function' ? snapEngine.isEnabled() : Boolean(snapEngine);
+    if (btn) {
+      btn.classList.toggle('active', enabled);
+      btn.textContent = enabled ? 'Snap: ON' : 'Snap: OFF';
+      btn.setAttribute('aria-pressed', String(enabled));
+    }
+    const badge = document.getElementById('cadHudSnapType');
+    if (badge && !enabled) {
+      badge.textContent = 'Livre';
+    }
+  }
+
+  function toggleCadSnap() {
+    if (!snapEngine || typeof snapEngine.setMasterEnabled !== 'function') return;
+    snapEngine.setMasterEnabled(!snapEngine.isEnabled());
+    syncSnapButtonUi();
+    if (r2d) r2d.render();
+    showToast(snapEngine.isEnabled() ? 'Snap ativado' : 'Snap desativado (precisão livre)');
+  }
+
   const r2d = new Renderer2D(els.canvas2dHost, {
+    onPointerHud(info) {
+      const coordsEl = document.getElementById('cadHudCoords');
+      const drawEl = document.getElementById('cadHudDraw');
+      const typeEl = document.getElementById('cadHudSnapType');
+      if (!info) return;
+      if (coordsEl) {
+        coordsEl.textContent = `X: ${fmtHudMeters(info.x)} m · Y: ${fmtHudMeters(info.y)} m`;
+      }
+      if (typeEl) {
+        if (!info.snapEnabled) {
+          typeEl.textContent = 'Livre';
+        } else if (info.snapped && info.snapLabel) {
+          typeEl.textContent = info.snapLabel;
+        } else {
+          typeEl.textContent = 'Livre';
+        }
+      }
+      if (drawEl) {
+        if (info.drawing && Number.isFinite(info.distance)) {
+          const ang = Number.isFinite(info.angleDeg) ? info.angleDeg.toFixed(1).replace('.', ',') : '0,0';
+          drawEl.textContent = `Dist: ${fmtHudMeters(info.distance)} m · ΔX: ${fmtHudMeters(info.dx)} · ΔY: ${fmtHudMeters(info.dy)} · ${ang}°`;
+          drawEl.classList.remove('hidden');
+        } else {
+          drawEl.classList.add('hidden');
+          drawEl.textContent = '';
+        }
+      }
+    },
     onSelectEntity(type, id) {
       if (state.projectMode !== 'free_cad' || !selectionManager) return;
       if (!type || !id) {
@@ -2356,7 +2411,10 @@ import { Renderer3D } from './renderer3d.js?v=30';
 
     els.btnZoomIn.addEventListener('click', () => r2d.zoomBy(0.82));
     els.btnZoomOut.addEventListener('click', () => r2d.zoomBy(1.22));
-    els.btnZoomReset.addEventListener('click', () => r2d.resetView());
+    els.btnZoomReset.addEventListener('click', () => r2d.resetView('building'));
+    document.getElementById('btnFitLot')?.addEventListener('click', () => r2d.fitLot());
+    document.getElementById('btnFitAll')?.addEventListener('click', () => r2d.fitAll());
+    document.getElementById('btnToggleSnap')?.addEventListener('click', () => toggleCadSnap());
 
     els.btnLotZoomIn.addEventListener('click', () => lot2d.zoomBy(0.82));
     els.btnLotZoomOut.addEventListener('click', () => lot2d.zoomBy(1.22));
@@ -2516,6 +2574,11 @@ import { Renderer3D } from './renderer3d.js?v=30';
           deleteSelectedFurniture();
         }
       } else if (!isEditingInput && !e.ctrlKey && !e.metaKey && !e.altKey && state.projectMode === 'free_cad' && !document.body.classList.contains('dashboard-active')) {
+        if (e.key === 'F3') {
+          e.preventDefault();
+          toggleCadSnap();
+          return;
+        }
         const lower = e.key.toLowerCase();
         if (CAD_KEY_MAP[lower]) {
           e.preventDefault();
@@ -2942,6 +3005,11 @@ import { Renderer3D } from './renderer3d.js?v=30';
     }
     setSaveStatus('Salvo', false);
     switchView('2d');
+    if (state.projectMode === 'free_cad' && r2d) {
+      r2d.archModel = state.archModel;
+      r2d.resetView('building');
+      syncSnapButtonUi();
+    }
   }
 
   const componentRegistry = typeof CasaComponentRegistry !== 'undefined'
@@ -3488,6 +3556,8 @@ import { Renderer3D } from './renderer3d.js?v=30';
     }
     initComprasDb();
     window.__casaR3D = r3d;
+    window.__garcadDebug = { r2d, snapEngine, state, selectionManager, commandManager };
+    syncSnapButtonUi();
     buildCatalog();
     renderPalettePanel();
     applyPaletteTo3D();

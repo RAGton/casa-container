@@ -208,7 +208,16 @@
           <div class="floating-controls bottom-left">
             <button id="btnZoomIn" class="icon-btn" title="Aproximar (+)">+</button>
             <button id="btnZoomOut" class="icon-btn" title="Afastar (-)">−</button>
-            <button id="btnZoomReset" class="icon-btn wide" title="Enquadrar planta inteira">Ajustar</button>
+            <button id="btnZoomReset" class="icon-btn wide" title="Enquadrar construção">Construção</button>
+            <button id="btnFitLot" class="icon-btn wide cad-only" title="Enquadrar terreno (lote)">Lote</button>
+            <button id="btnFitAll" class="icon-btn wide cad-only" title="Enquadrar extensão total">Tudo</button>
+          </div>
+
+          <div id="cadCoordHud" class="cad-coord-hud cad-only" aria-live="off">
+            <button id="btnToggleSnap" type="button" class="cad-hud-snap active" title="Alternar Snap (F3)">Snap: ON</button>
+            <span id="cadHudCoords" class="cad-hud-coords">X: 0,000 m · Y: 0,000 m</span>
+            <span id="cadHudDraw" class="cad-hud-draw hidden"></span>
+            <span id="cadHudSnapType" class="cad-hud-type">Grade</span>
           </div>
 
           <div id="modeBanner" class="mode-banner hidden"></div>
@@ -816,11 +825,12 @@
   <script src="template-registry.js?v=1"></script>
   <script src="pbr-material-registry.js?v=1"></script>
   <script src="selection-manager.js?v=1"></script>
-  <script src="snap-engine.js?v=1"></script>
+  <script src="snap-engine.js?v=2"></script>
   <script src="command-manager.js?v=2"></script>
   <script src="project-security.js?v=2"></script>
   <script src="project-storage.js?v=3"></script>
-  <script src="renderer2d.js?v=27"></script>
+  <script src="geometry/viewport-transform.js?v=1"></script>
+  <script src="renderer2d.js?v=28"></script>
   <script src="lot2d.js?v=23"></script>
   <script src="section.js?v=26"></script>
   <script src="compras.js?v=26"></script>

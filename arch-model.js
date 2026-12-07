@@ -10,6 +10,10 @@
     return Math.round(Number(n) * 100) / 100;
   }
 
+  function round3(n) {
+    return Math.round(Number(n) * 1000) / 1000;
+  }
+
   function makeId(prefix) {
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   }
@@ -94,8 +98,8 @@
 
     return {
       id: i.id || makeId('wall'),
-      start: { x: round2(sx), y: round2(sy) },
-      end: { x: round2(ex), y: round2(ey) },
+      start: { x: round3(sx), y: round3(sy) },
+      end: { x: round3(ex), y: round3(ey) },
       thickness: round2(thickness),
       height: round2(height),
       constructionSystemId: String(i.constructionSystemId || 'alvenaria'),

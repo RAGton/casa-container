@@ -28,6 +28,7 @@
 
   function createSnapEngine(initialConfig) {
     const cfg = Object.assign({
+      enabled: true,
       grid: true,
       endpoint: true,
       midpoint: true,
@@ -37,6 +38,14 @@
       tolerancePx: 12,
       defaultToleranceM: 0.20,
     }, initialConfig || {});
+
+    function setMasterEnabled(enabled) {
+      cfg.enabled = Boolean(enabled);
+    }
+
+    function isEnabled() {
+      return Boolean(cfg.enabled);
+    }
 
     function setEnabled(type, enabled) {
       if (type in cfg && typeof cfg[type] === 'boolean') {
@@ -74,6 +83,17 @@
       const opts = options || {};
       const x = Number(rawPt && rawPt.x) || 0;
       const y = Number(rawPt && rawPt.y) || 0;
+
+      // Quando o Snap está desligado (master ou por chamada), retornar coordenada exata sem fallback para grade
+      if (!cfg.enabled || opts.enabled === false) {
+        return {
+          point: { x: round3(x), y: round3(y) },
+          snapped: false,
+          type: 'none',
+          indicator: null,
+        };
+      }
+
       const tol = opts.toleranceM !== undefined
         ? Number(opts.toleranceM)
         : computeWorldTolerance(opts.pxPerMeter);
@@ -185,6 +205,8 @@
     }
 
     return {
+      setMasterEnabled,
+      isEnabled,
       setEnabled,
       setGridStep,
       setTolerancePx,
