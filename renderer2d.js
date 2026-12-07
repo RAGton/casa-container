@@ -2280,19 +2280,50 @@
       const wallMap = new Map();
       for (const w of lvl.entities.walls || []) {
         wallMap.set(w.id, w);
+        const sys = String(w.constructionSystemId || 'alvenaria').toLowerCase();
+        const wallColor = isSel(w.id)
+          ? '#38bdf8'
+          : sys === 'container'
+            ? (this.nightMode ? '#94a3b8' : '#334155')
+            : sys === 'steel_frame'
+              ? (this.nightMode ? '#e2e8f0' : '#475569')
+              : (this.nightMode ? '#cbd5e1' : '#1e293b');
+        const wallStrokePx = Math.max(4, (w.thickness || 0.15) * U);
         const wEl = el('line', {
           x1: w.start.x * U,
           y1: w.start.y * U,
           x2: w.end.x * U,
           y2: w.end.y * U,
-          stroke: isSel(w.id) ? '#38bdf8' : (this.nightMode ? '#cbd5e1' : '#1e293b'),
-          'stroke-width': Math.max(4, (w.thickness || 0.15) * U),
+          stroke: wallColor,
+          'stroke-width': wallStrokePx,
           'stroke-linecap': 'square',
           'data-wall-id': w.id,
           'data-entity-type': 'wall',
           'data-entity-id': w.id,
           style: 'cursor:pointer',
         }, gWalls);
+        if (w.assemblyId !== 'wall-drywall-standard' && sys === 'container') {
+          el('line', {
+            x1: w.start.x * U,
+            y1: w.start.y * U,
+            x2: w.end.x * U,
+            y2: w.end.y * U,
+            stroke: this.nightMode ? '#1e293b' : '#cbd5e1',
+            'stroke-width': Math.max(1.5, wallStrokePx * 0.45),
+            'stroke-dasharray': '6 3',
+            'pointer-events': 'none',
+          }, gWalls);
+        } else if (w.assemblyId !== 'wall-drywall-standard' && sys === 'steel_frame') {
+          el('line', {
+            x1: w.start.x * U,
+            y1: w.start.y * U,
+            x2: w.end.x * U,
+            y2: w.end.y * U,
+            stroke: '#94a3b8',
+            'stroke-width': Math.max(1.2, wallStrokePx * 0.35),
+            'pointer-events': 'none',
+          }, gWalls);
+        }
         if (w.assemblyId === 'wall-drywall-standard') {
           const dx = w.end.x - w.start.x;
           const dy = w.end.y - w.start.y;
@@ -2380,21 +2411,62 @@
         const dy = host.end.y - host.start.y;
         const len = Math.hypot(dx, dy) || 1;
         const ux = dx / len, uy = dy / len;
+        const nx = -uy, ny = ux;
         const cx = host.start.x + ux * op.position;
         const cy = host.start.y + uy * op.position;
-        const half = (op.width || 0.8) / 2;
-        const opEl = el('line', {
-          x1: (cx - ux * half) * U,
-          y1: (cy - uy * half) * U,
-          x2: (cx + ux * half) * U,
-          y2: (cy + uy * half) * U,
-          stroke: isSel(op.id) ? '#34d399' : (op.type === 'door' ? '#f59e0b' : '#38bdf8'),
-          'stroke-width': Math.max(5, (host.thickness || 0.15) * U + 2),
+        const opWidthM = op.width || 0.8;
+        const half = opWidthM / 2;
+        const x1Px = (cx - ux * half) * U;
+        const y1Px = (cy - uy * half) * U;
+        const x2Px = (cx + ux * half) * U;
+        const y2Px = (cy + uy * half) * U;
+        const wallStrokePx = Math.max(5, (host.thickness || 0.15) * U + 2);
+
+        const opGrp = el('g', {
           'data-entity-type': 'opening',
           'data-entity-id': op.id,
           style: 'cursor:pointer',
         }, gWalls);
-        opEl.addEventListener('click', (ev) => {
+
+        // Recorte limpo na parede hospedeira
+        el('line', {
+          x1: x1Px, y1: y1Px, x2: x2Px, y2: y2Px,
+          stroke: this.nightMode ? '#0f172a' : '#f8fafc',
+          'stroke-width': wallStrokePx,
+        }, opGrp);
+
+        if (op.type === 'door') {
+          const rPx = opWidthM * U;
+          const tipX = x1Px + nx * rPx;
+          const tipY = y1Px + ny * rPx;
+          // Folha da porta aberta 90° + arco técnico de giro
+          el('line', {
+            x1: x1Px, y1: y1Px, x2: tipX, y2: tipY,
+            stroke: isSel(op.id) ? '#34d399' : '#d97706',
+            'stroke-width': 2.2,
+          }, opGrp);
+          el('path', {
+            d: `M ${tipX} ${tipY} A ${rPx} ${rPx} 0 0 0 ${x2Px} ${y2Px}`,
+            fill: 'none',
+            stroke: isSel(op.id) ? '#34d399' : '#f59e0b',
+            'stroke-width': 1.1,
+            'stroke-dasharray': '3 2',
+          }, opGrp);
+        } else {
+          // Esquadria de janela com duplo vidro técnico
+          el('line', {
+            x1: x1Px, y1: y1Px, x2: x2Px, y2: y2Px,
+            stroke: isSel(op.id) ? '#34d399' : '#38bdf8',
+            'stroke-width': Math.max(3, wallStrokePx * 0.55),
+          }, opGrp);
+          el('line', {
+            x1: x1Px, y1: y1Px, x2: x2Px, y2: y2Px,
+            stroke: '#e0f2fe',
+            'stroke-width': 1.2,
+          }, opGrp);
+        }
+
+        opGrp.addEventListener('click', (ev) => {
           if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
           ev.stopPropagation();
           if (this.selectionManager) {
