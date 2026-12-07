@@ -9,6 +9,7 @@
 
 ### Nível 1 — Testes Unitários e de Regressão (Node.js nativo `node --test`)
 - **Sem dependências pesadas:** Aproveita Node.js 22+ (`node:test` e `node:assert/strict`) para testar módulos puros (`data.js`, `budget.js`, futuros `cad-engine`, `cost-engine`, `validators`).
+- **Validação Obra 3D (Fases 8A/8B):** testadas 7 câmeras padrão, presets v14, `Orbit`/`Pan`, Zoom `+/-`, `Enquadrar`, 1ª pessoa, hidráulica/elétrica, simulador solar, popovers exclusivos, captura PNG e responsividade em `1280×720`, `1366×768`, `1440×900` e `1920×1080` com `0` vazamentos de memória WebGL.
 - **Suítes atuais (`npm test`, 23 testes):**
   - `tests/regression.test.js` (4 testes): área `80,49 m²`, `clampConfig`, orçamento `R$ 433.725,45`, template v14.
   - `tests/storage-security.test.js` (9 testes): CRUD, export/import, rejeição de JSON inválido/grande/XSS/prototype pollution, migração v14.

@@ -30,6 +30,8 @@
     constructor(hostEl, callbacks) {
       this.host = hostEl;
       this.cb = callbacks || {};
+      this.callbacks = this.cb;
+      this.state = {};
       this.defaultVB = { x: -165, y: -265, w: 1170, h: 1975 };
       this.vb = Object.assign({}, this.defaultVB);
 
@@ -45,8 +47,10 @@
       this.measureMode = false;
       this.measurePts = [];
       this.measureHover = null;
+      this.measureSnap = null;
 
       this.dragState = null;
+      this._lastDragMoved = false;
       this._buildSvg();
       this._bindEvents();
     }
@@ -166,9 +170,176 @@
       this._applyViewBox();
     }
 
+    _isFreeCad() {
+      if (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+        return true;
+      }
+      return Boolean(this.state && this.state.projectMode === 'free_cad');
+    }
+
+    _isMeasureActive() {
+      return Boolean(this.measureMode || (this._isFreeCad() && this.activeTool === 'measure'));
+    }
+
+    _getPxPerMeter() {
+      const rect = this.svg && typeof this.svg.getBoundingClientRect === 'function' ? this.svg.getBoundingClientRect() : null;
+      if (rect && rect.width > 0 && this.vb && this.vb.w > 0) {
+        return (rect.width / this.vb.w) * U;
+      }
+      return U;
+    }
+
+    _snapBuildingPoint(pt, lvl) {
+      const pxPerMeter = this._getPxPerMeter();
+      if (this.snapEngine) {
+        if (typeof this.snapEngine.snapPoint === 'function') {
+          return this.snapEngine.snapPoint(pt, lvl, { pxPerMeter });
+        }
+        if (typeof this.snapEngine.snap === 'function') {
+          const res = this.snapEngine.snap(pt, lvl, { pxPerMeter });
+          if (res && res.point) return res;
+          if (res && typeof res.x === 'number' && typeof res.y === 'number') {
+            return { point: res, indicator: null };
+          }
+        }
+      }
+      return {
+        point: { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 },
+        indicator: null,
+      };
+    }
+
+    formatCadLength(meters) {
+      const m = Number(meters);
+      const val = Number.isFinite(m) ? m : 0;
+      const arch = this.archModel || (this.state && this.state.archModel) || null;
+      const unitRaw = (this.state && this.state.cadMeasureUnit) || (arch && arch.units) || 'm';
+      const unitStr = String(unitRaw).toLowerCase();
+      const unit = (unitStr === 'cm' || unitStr === 'mm') ? unitStr : 'm';
+      const rawPrec = this.state && this.state.cadMeasurePrec;
+      let prec;
+      if (rawPrec !== undefined && rawPrec !== null && rawPrec !== '' && Number.isFinite(Number(rawPrec))) {
+        prec = Math.max(0, Math.min(4, Math.floor(Number(rawPrec))));
+      } else {
+        prec = unit === 'm' ? 2 : 0;
+      }
+      if (unit === 'cm') {
+        return (val * 100).toFixed(prec).replace('.', ',') + ' cm';
+      }
+      if (unit === 'mm') {
+        return (val * 1000).toFixed(prec).replace('.', ',') + ' mm';
+      }
+      return val.toFixed(prec).replace('.', ',') + ' m';
+    }
+
+    _fitViewBoxToAspect(cx, cy, minW, minH) {
+      let vbW = minW;
+      let vbH = minH;
+      const rect = this.svg && typeof this.svg.getBoundingClientRect === 'function' ? this.svg.getBoundingClientRect() : null;
+      if (rect && rect.width > 50 && rect.height > 50) {
+        const aspect = rect.width / rect.height;
+        if (vbW / vbH < aspect) {
+          vbW = vbH * aspect;
+        } else {
+          vbH = vbW / aspect;
+        }
+      }
+      this.vb = {
+        x: cx - vbW / 2,
+        y: cy - vbH / 2,
+        w: vbW,
+        h: vbH,
+      };
+      this._applyViewBox();
+    }
+
     resetView() {
+      if (this._isFreeCad()) {
+        if (this.archModel && this.archModel.site && this.archModel.site.lot) {
+          const lot = this.archModel.site.lot;
+          const padX = 1.2;
+          const padTop = 1.6;
+          const padBot = 2.0;
+          const minW = (lot.width + padX * 2) * U;
+          const minH = (lot.length + padTop + padBot) * U;
+          const cx = (lot.width * U) / 2;
+          const cy = ((lot.length + padBot - padTop) * U) / 2;
+          this._fitViewBoxToAspect(cx, cy, minW, minH);
+          return;
+        }
+
+        // Sem terreno (site === null): enquadrar geometria real ou janela limpa centrada em (0, 0)
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        const expand = (x, y) => {
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        };
+
+        const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
+        if (lvl && lvl.entities) {
+          for (const w of lvl.entities.walls || []) {
+            if (w && w.start) expand(Number(w.start.x), Number(w.start.y));
+            if (w && w.end) expand(Number(w.end.x), Number(w.end.y));
+          }
+          for (const r of lvl.entities.rooms || []) {
+            for (const p of (r && r.boundary) || []) {
+              if (p) expand(Number(p.x), Number(p.y));
+            }
+          }
+          for (const f of lvl.entities.furniture || []) {
+            if (!f || !f.position) continue;
+            const fx = Number(f.position.x);
+            const fy = Number(f.position.y);
+            const hw = (Number(f.dimensions && f.dimensions.w) || 0.8) / 2;
+            const hh = (Number(f.dimensions && f.dimensions.h) || 0.8) / 2;
+            if (Number.isFinite(fx) && Number.isFinite(fy)) {
+              expand(fx - hw, fy - hh);
+              expand(fx + hw, fy + hh);
+            }
+          }
+        }
+
+        if (Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY)) {
+          const spanX = Math.max(2.0, maxX - minX);
+          const spanY = Math.max(2.0, maxY - minY);
+          const margin = Math.max(1.2, Math.max(spanX, spanY) * 0.18);
+          const cx = ((minX + maxX) / 2) * U;
+          const cy = ((minY + maxY) / 2) * U;
+          this._fitViewBoxToAspect(cx, cy, (spanX + margin * 2) * U, (spanY + margin * 2) * U);
+          return;
+        }
+
+        // Projeto completamente vazio: -6 m a +6 m em X e -4 m a +4 m em Y centrado em (0, 0)
+        this._fitViewBoxToAspect(0, 0, 12 * U, 8 * U);
+        return;
+      }
       this.vb = Object.assign({}, this.defaultVB);
       this._applyViewBox();
+    }
+
+    _clientToBuilding(clientX, clientY) {
+      if (clientX && typeof clientX === 'object' && 'clientX' in clientX) {
+        clientY = clientX.clientY;
+        clientX = clientX.clientX;
+      }
+      const pt = this._clientToWorld(clientX, clientY);
+      const pl = this.archModel && this.archModel.site && this.archModel.site.placement;
+      if (!pl) return pt;
+      const dx = pt.x - (Number(pl.x) || 0);
+      const dy = pt.y - (Number(pl.y) || 0);
+      const rad = -((Number(pl.rotationDeg) || 0) * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      return {
+        x: dx * cos - dy * sin,
+        y: dx * sin + dy * cos,
+      };
     }
 
     _bindEvents() {
@@ -188,16 +359,15 @@
 
       this.svg.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return;
+        this._lastDragMoved = false;
 
         // Modo Ferramenta CAD em projetos free_cad (Parede, Cômodo, Porta, Janela)
-        if (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+        if (this._isFreeCad()) {
           const tool = this.activeTool || 'select';
-          const lvl = this.archModel.levels && this.archModel.levels[0];
+          const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
           if (lvl && (tool === 'wall' || tool === 'room' || tool === 'door' || tool === 'window')) {
-            const pt = this._clientToWorld(e.clientX, e.clientY);
-            const snapRes = this.snapEngine
-              ? this.snapEngine.snapPoint(pt, lvl, { pxPerMeter: U })
-              : { point: { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 }, indicator: null };
+            const pt = this._clientToBuilding(e);
+            const snapRes = this._snapBuildingPoint(pt, lvl);
 
             if (tool === 'wall' || tool === 'room') {
               if (!this.cadDraft || this.cadDraft.tool !== tool) {
@@ -246,7 +416,22 @@
         }
 
         // Modo Trena
-        if (this.measureMode) {
+        if (this._isMeasureActive()) {
+          if (this._isFreeCad()) {
+            const pt = this._clientToBuilding(e);
+            const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
+            const snapRes = this._snapBuildingPoint(pt, lvl);
+            const snapped = snapRes.point;
+            if (this.measurePts.length >= 2) {
+              this.measurePts = [snapped];
+            } else {
+              this.measurePts.push(snapped);
+            }
+            this.measureHover = snapped;
+            this.measureSnap = snapRes.indicator || null;
+            this.render();
+            return;
+          }
           const pt = this._clientToWorld(e.clientX, e.clientY);
           const snapped = { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 };
           if (this.measurePts.length >= 2) {
@@ -259,8 +444,8 @@
           return;
         }
 
-        // Verificar se clicou em um móvel no modo Edição
-        const furnEl = e.target.closest('[data-furn-id]');
+        // Verificar se clicou em um móvel no modo Edição (parametric_v14)
+        const furnEl = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-furn-id]') : null;
         if (this.editFurnMode && furnEl) {
           const fid = furnEl.getAttribute('data-furn-id');
           this.selectedFurnId = fid;
@@ -283,8 +468,9 @@
           }
         }
 
-        // Caso contrário, preparar Pan ou clique em cômodo
-        const roomEl = e.target.closest('[data-room-id]');
+        // Caso contrário, preparar Pan ou clique em cômodo / entidade
+        const roomEl = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-room-id]') : null;
+        const entityEl = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-entity-type]') : null;
         this.dragState = {
           type: 'pan',
           startClientX: e.clientX,
@@ -292,29 +478,39 @@
           origVBX: this.vb.x,
           origVBY: this.vb.y,
           roomId: roomEl ? roomEl.getAttribute('data-room-id') : null,
+          entityType: entityEl ? entityEl.getAttribute('data-entity-type') : null,
+          entityId: entityEl ? entityEl.getAttribute('data-entity-id') : null,
           moved: false,
         };
-        this.svg.setPointerCapture(e.pointerId);
       });
 
       this.svg.addEventListener('pointermove', (e) => {
-        if (this.cadDraft && this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
-          const pt = this._clientToWorld(e.clientX, e.clientY);
-          const lvl = this.archModel.levels && this.archModel.levels[0];
-          const snapRes = this.snapEngine && lvl
-            ? this.snapEngine.snapPoint(pt, lvl, { pxPerMeter: U })
-            : { point: { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 }, indicator: null };
+        if (this.cadDraft && this._isFreeCad()) {
+          const pt = this._clientToBuilding(e);
+          const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
+          const snapRes = this._snapBuildingPoint(pt, lvl);
           this.cadDraft.hover = snapRes.point;
           this.cadDraft.snap = snapRes.indicator;
           this.render();
           return;
         }
 
-        if (this.measureMode && this.measurePts.length === 1) {
-          const pt = this._clientToWorld(e.clientX, e.clientY);
-          this.measureHover = { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 };
-          this._renderMeasureOverlay();
-          return;
+        if (this._isMeasureActive()) {
+          if (this._isFreeCad()) {
+            const pt = this._clientToBuilding(e);
+            const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
+            const snapRes = this._snapBuildingPoint(pt, lvl);
+            this.measureHover = snapRes.point;
+            this.measureSnap = snapRes.indicator || null;
+            this._renderMeasureOverlay();
+            return;
+          }
+          if (this.measurePts.length === 1) {
+            const pt = this._clientToWorld(e.clientX, e.clientY);
+            this.measureHover = { x: Math.round(pt.x * 20) / 20, y: Math.round(pt.y * 20) / 20 };
+            this._renderMeasureOverlay();
+            return;
+          }
         }
 
         if (!this.dragState) return;
@@ -334,6 +530,9 @@
           const dxPx = e.clientX - this.dragState.startClientX;
           const dyPx = e.clientY - this.dragState.startClientY;
           if (Math.abs(dxPx) > 4 || Math.abs(dyPx) > 4) {
+            if (!this.dragState.moved) {
+              try { this.svg.setPointerCapture(e.pointerId); } catch (_) {}
+            }
             this.dragState.moved = true;
             const rect = this.svg.getBoundingClientRect();
             this.vb.x = this.dragState.origVBX - (dxPx / rect.width) * this.vb.w;
@@ -347,22 +546,37 @@
         if (!this.dragState) return;
         const st = this.dragState;
         this.dragState = null;
+        this._lastDragMoved = Boolean(st.moved);
 
         if (st.type === 'furn' && st.moved && this.cb.onFurnitureChanged) {
           this.cb.onFurnitureChanged();
-        } else if (st.type === 'pan' && !st.moved && st.roomId) {
-          this.selectedRoomId = st.roomId;
-          if (this.cb.onSelectRoom) this.cb.onSelectRoom(st.roomId);
-          this.render();
-        } else if (st.type === 'pan' && !st.moved && this.editFurnMode) {
-          this.selectedFurnId = null;
-          if (this.cb.onSelectFurniture) this.cb.onSelectFurniture(null);
-          this.render();
+        } else if (st.type === 'pan' && !st.moved) {
+          if (this._isFreeCad()) {
+            const tool = this.activeTool || 'select';
+            if (tool === 'select' && !this._isMeasureActive() && !st.entityType) {
+              if (this.selectionManager && typeof this.selectionManager.clear === 'function') {
+                this.selectionManager.clear();
+              }
+              if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+                this.callbacks.onSelectEntity(null, null);
+              }
+              this.render();
+            }
+          } else if (st.roomId) {
+            this.selectedRoomId = st.roomId;
+            if (this.cb.onSelectRoom) this.cb.onSelectRoom(st.roomId);
+            this.render();
+          } else if (this.editFurnMode) {
+            this.selectedFurnId = null;
+            if (this.cb.onSelectFurniture) this.cb.onSelectFurniture(null);
+            this.render();
+          }
         }
       });
     }
 
     setState(state) {
+      this.state = state || {};
       this.layout = state.layout;
       this.archModel = state.archModel || null;
       this.selectionManager = state.selectionManager || null;
@@ -380,15 +594,16 @@
       this.selectedFurnId = state.selectedFurnId;
       this.editFurnMode = state.editFurnMode;
       this.measureMode = state.measureMode;
-      if (!this.measureMode) {
+      if (!this._isMeasureActive()) {
         this.measurePts = [];
         this.measureHover = null;
+        this.measureSnap = null;
       }
       this.render();
     }
 
     render() {
-      if (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad') {
+      if (this._isFreeCad()) {
         this._renderGenericArchModel();
         return;
       }
@@ -1690,10 +1905,58 @@
       t.textContent = text;
     }
 
+    _drawOrientedWallDim(parent, x1, y1, x2, y2, text, opts) {
+      const o = opts || {};
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      let angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (angleDeg >= 90) angleDeg -= 180;
+      else if (angleDeg < -90) angleDeg += 180;
+      const rad = (angleDeg * Math.PI) / 180;
+      const nx = Math.sin(rad);
+      const ny = -Math.cos(rad);
+      const offset = Number.isFinite(o.offset) ? o.offset : 14;
+      const lx = mx + nx * offset;
+      const ly = my + ny * offset;
+      const t = el('text', {
+        x: lx.toFixed(1),
+        y: ly.toFixed(1),
+        'text-anchor': 'middle',
+        'dominant-baseline': 'central',
+        'font-size': o.fontSize || 10,
+        'font-weight': o.fontWeight || 600,
+        fill: o.fill || (this.nightMode ? '#94a3b8' : '#334155'),
+        stroke: o.halo || (this.nightMode ? '#0b111a' : '#f8fafc'),
+        'stroke-width': 2.5,
+        'paint-order': 'stroke',
+        transform: `rotate(${angleDeg.toFixed(1)} ${lx.toFixed(1)} ${ly.toFixed(1)})`,
+      }, parent);
+      t.textContent = text;
+      return t;
+    }
+
     _renderMeasureOverlay() {
       if (!this.gMeasure) return;
       this.gMeasure.innerHTML = '';
-      if (!this.measureMode || this.measurePts.length === 0) return;
+      if (!this._isMeasureActive()) return;
+
+      const isFree = this._isFreeCad();
+
+      if (this.measurePts.length === 0) {
+        if (isFree && this.measureSnap) {
+          el('circle', {
+            cx: this.measureSnap.x * U,
+            cy: this.measureSnap.y * U,
+            r: 5,
+            fill: '#f59e0b',
+            stroke: '#fff',
+            'stroke-width': 1.5,
+          }, this.gMeasure);
+        }
+        return;
+      }
 
       const p1 = this.measurePts[0];
       const p2 = this.measurePts[1] || this.measureHover || p1;
@@ -1712,76 +1975,308 @@
         el('circle', { cx: p.x * U, cy: p.y * U, r: 5, fill: '#f43f5e', stroke: '#fff', 'stroke-width': 1.5 }, this.gMeasure);
       }
 
+      if (isFree && this.measureSnap && this.measurePts.length < 2) {
+        el('circle', {
+          cx: this.measureSnap.x * U,
+          cy: this.measureSnap.y * U,
+          r: 5,
+          fill: '#f59e0b',
+          stroke: '#fff',
+          'stroke-width': 1.5,
+        }, this.gMeasure);
+      }
+
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       const mx = ((p1.x + p2.x) / 2) * U;
       const my = ((p1.y + p2.y) / 2) * U;
-      const label = fmtM(dist);
-      el('rect', { x: mx - 34, y: my - 13, width: 68, height: 22, rx: 5, fill: '#be123c' }, this.gMeasure);
-      const t = el('text', { x: mx, y: my + 2, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: '#fff' }, this.gMeasure);
+      const label = isFree ? this.formatCadLength(dist) : fmtM(dist);
+      const boxW = Math.max(68, label.length * 7.5 + 16);
+      const plRot = isFree && this.archModel && this.archModel.site && this.archModel.site.placement
+        ? (Number(this.archModel.site.placement.rotationDeg) || 0)
+        : 0;
+      const badgeG = plRot
+        ? el('g', { transform: `rotate(${-plRot} ${mx} ${my})` }, this.gMeasure)
+        : this.gMeasure;
+      el('rect', { x: mx - boxW / 2, y: my - 13, width: boxW, height: 22, rx: 5, fill: '#be123c' }, badgeG);
+      const t = el('text', { x: mx, y: my + 2, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: '#fff' }, badgeG);
       t.textContent = label;
+    }
+
+    _renderGenericSite(g, site, showDims) {
+      const lot = site && site.lot;
+      if (!lot) return;
+      const gSite = el('g', { id: 'archSiteGroup' }, g);
+      const W = lot.width * U;
+      const L = lot.length * U;
+      const wallPx = Math.max(3, (lot.wallThickness || 0.18) * U);
+
+      // Superfície do lote
+      el('rect', {
+        x: 0,
+        y: 0,
+        width: W,
+        height: L,
+        fill: this.nightMode ? 'rgba(34, 84, 61, 0.25)' : 'rgba(124, 181, 83, 0.18)',
+        stroke: this.nightMode ? '#64748b' : '#475569',
+        'stroke-width': wallPx,
+      }, gSite);
+
+      // Indicação da Rua conforme streetOrientation
+      const orient = lot.streetOrientation || 'south';
+      const streetLabel = 'RUA (Frente)';
+      const streetFill = this.nightMode ? 'rgba(51, 65, 85, 0.6)' : 'rgba(100, 116, 139, 0.25)';
+      const streetTxtFill = this.nightMode ? '#cbd5e1' : '#334155';
+      if (orient === 'south') {
+        el('rect', { x: 0, y: L + 8, width: W, height: 1.4 * U, fill: streetFill }, gSite);
+        const t = el('text', { x: W / 2, y: L + 8 + 0.85 * U, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: streetTxtFill }, gSite);
+        t.textContent = streetLabel;
+      } else if (orient === 'north') {
+        el('rect', { x: 0, y: -1.4 * U - 8, width: W, height: 1.4 * U, fill: streetFill }, gSite);
+        const t = el('text', { x: W / 2, y: -0.55 * U - 8, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: streetTxtFill }, gSite);
+        t.textContent = streetLabel;
+      } else if (orient === 'east') {
+        el('rect', { x: W + 8, y: 0, width: 1.4 * U, height: L, fill: streetFill }, gSite);
+        const t = el('text', { x: W + 8 + 0.7 * U, y: L / 2, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: streetTxtFill, transform: `rotate(-90 ${W + 8 + 0.7 * U} ${L / 2})` }, gSite);
+        t.textContent = streetLabel;
+      } else if (orient === 'west') {
+        el('rect', { x: -1.4 * U - 8, y: 0, width: 1.4 * U, height: L, fill: streetFill }, gSite);
+        const t = el('text', { x: -0.7 * U - 8, y: L / 2, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: streetTxtFill, transform: `rotate(-90 ${-0.7 * U - 8} ${L / 2})` }, gSite);
+        t.textContent = streetLabel;
+      }
+
+      // Elementos externos no Espaço do Lote (clicáveis e selecionáveis)
+      const typeColors = {
+        garage: { fill: 'rgba(148, 163, 184, 0.4)', stroke: '#475569' },
+        sidewalk: { fill: 'rgba(203, 213, 225, 0.55)', stroke: '#64748b' },
+        wall_fence: { fill: 'rgba(100, 116, 139, 0.7)', stroke: '#334155' },
+        garden: { fill: 'rgba(74, 222, 128, 0.28)', stroke: '#16a34a' },
+        pool_deck: { fill: 'rgba(56, 189, 248, 0.3)', stroke: '#0284c7' },
+        pergola_ext: { fill: 'rgba(217, 119, 6, 0.25)', stroke: '#b45309' },
+        water_tower: { fill: 'rgba(14, 165, 233, 0.35)', stroke: '#0369a1' },
+        septic: { fill: 'rgba(180, 83, 9, 0.25)', stroke: '#92400e' },
+      };
+      const isSel = (id) => Boolean(this.selectionManager && this.selectionManager.isSelected(id));
+      for (const ext of site.elements || []) {
+        const style = typeColors[ext.type] || typeColors.sidewalk;
+        const ew = ext.width * U;
+        const elen = ext.length * U;
+        const ex = ext.x * U;
+        const ey = ext.y * U;
+        const selected = isSel(ext.id);
+        const grp = el('g', {
+          'data-site-element-id': ext.id,
+          'data-entity-type': 'site_element',
+          'data-entity-id': ext.id,
+          style: 'cursor:pointer',
+          transform: ext.rotationDeg ? `translate(${ex + ew / 2}, ${ey + elen / 2}) rotate(${ext.rotationDeg}) translate(${-ew / 2}, ${-elen / 2})` : `translate(${ex}, ${ey})`,
+        }, gSite);
+        el('rect', {
+          x: 0,
+          y: 0,
+          width: ew,
+          height: elen,
+          fill: selected ? 'rgba(56, 189, 248, 0.28)' : style.fill,
+          stroke: selected ? '#38bdf8' : style.stroke,
+          'stroke-width': selected ? 2.6 : 1.5,
+          rx: 2,
+        }, grp);
+        if (selected) {
+          el('rect', {
+            x: -3,
+            y: -3,
+            width: ew + 6,
+            height: elen + 6,
+            fill: 'none',
+            stroke: '#38bdf8',
+            'stroke-width': 1.6,
+            'stroke-dasharray': '5 3',
+            rx: 4,
+            'pointer-events': 'none',
+          }, grp);
+        }
+        const tl = el('text', {
+          x: ew / 2,
+          y: elen / 2 + 3,
+          'text-anchor': 'middle',
+          'font-size': 9.5,
+          'font-weight': 600,
+          fill: this.nightMode ? '#e2e8f0' : '#0f172a',
+          'pointer-events': 'none',
+        }, grp);
+        tl.textContent = `${ext.label || ext.type} (${this.formatCadLength(ext.width)}×${this.formatCadLength(ext.length)})`;
+        grp.addEventListener('click', (ev) => {
+          if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
+          ev.stopPropagation();
+          if (this.selectionManager) {
+            this.selectionManager.select({ entityType: 'site_element', entityId: ext.id, levelId: 'site' }, ev.shiftKey);
+          }
+          if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+            this.callbacks.onSelectEntity('site_element', ext.id);
+          }
+          this.render();
+        });
+      }
+
+      if (showDims === false) return;
+
+      // Cotas principais do lote
+      const dimCol = this.nightMode ? '#94a3b8' : '#334155';
+      const wLabelY = orient === 'north' ? -1.8 * U - 18 : -16;
+      el('line', { x1: 0, y1: wLabelY + 4, x2: W, y2: wLabelY + 4, stroke: dimCol, 'stroke-width': 1, 'pointer-events': 'none' }, gSite);
+      const tLotW = el('text', { x: W / 2, y: wLabelY, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: dimCol, 'pointer-events': 'none' }, gSite);
+      tLotW.textContent = `Lote: ${this.formatCadLength(lot.width)}`;
+
+      const lLabelX = orient === 'west' ? -1.8 * U - 18 : -18;
+      el('line', { x1: lLabelX + 4, y1: 0, x2: lLabelX + 4, y2: L, stroke: dimCol, 'stroke-width': 1, 'pointer-events': 'none' }, gSite);
+      const tLotL = el('text', {
+        x: lLabelX,
+        y: L / 2,
+        'text-anchor': 'middle',
+        'font-size': 11,
+        'font-weight': 700,
+        fill: dimCol,
+        'pointer-events': 'none',
+        transform: `rotate(-90 ${lLabelX} ${L / 2})`,
+      }, gSite);
+      tLotL.textContent = this.formatCadLength(lot.length);
+
+      // Cotas de recuo reais (se houver CasaArchModel e geometria)
+      const Arch = root.CasaArchModel;
+      if (Arch && typeof Arch.computeSetbacks === 'function') {
+        const sb = Arch.computeSetbacks(this.archModel);
+        if (sb && sb.hasGeometry && sb.bounds) {
+          const b = sb.bounds;
+          const midX = ((b.minX + b.maxX) / 2) * U;
+          const midY = ((b.minY + b.maxY) / 2) * U;
+          const sbCol = sb.withinLot ? '#0284c7' : '#ef4444';
+          const drawSetbackLine = (x1, y1, x2, y2, val) => {
+            if (Math.hypot(x2 - x1, y2 - y1) < 8) return;
+            el('line', { x1, y1, x2, y2, stroke: sbCol, 'stroke-width': 1.2, 'stroke-dasharray': '4 3', 'pointer-events': 'none' }, gSite);
+            const t = el('text', {
+              x: (x1 + x2) / 2,
+              y: (y1 + y2) / 2 - 4,
+              'text-anchor': 'middle',
+              'font-size': 9.5,
+              'font-weight': 700,
+              fill: sbCol,
+              'pointer-events': 'none',
+            }, gSite);
+            t.textContent = this.formatCadLength(val);
+          };
+          drawSetbackLine(midX, 0, midX, b.minY * U, sb.north);
+          drawSetbackLine(midX, b.maxY * U, midX, L, sb.south);
+          drawSetbackLine(0, midY, b.minX * U, midY, sb.west);
+          drawSetbackLine(b.maxX * U, midY, W, midY, sb.east);
+        }
+      }
     }
 
     _renderGenericArchModel() {
       const g = this.gScene;
       g.innerHTML = '';
+      this.gMeasure = null;
+
+      const cadLayers = (this.state && this.state.cadLayers) || {};
+      const showGrid = cadLayers.grid !== false;
+      const showDims = cadLayers.dims !== false;
+      const showFurniture = cadLayers.furniture !== false;
+      const showSite = cadLayers.site !== false;
+
       const bgFill = this.nightMode ? '#0b111a' : '#f8fafc';
-      el('rect', { x: -400, y: -400, width: 1800, height: 1800, fill: bgFill }, g);
+      el('rect', { x: -5000, y: -5000, width: 15000, height: 15000, fill: bgFill }, g);
+
+      const site = this.archModel && this.archModel.site;
+      const lot = site && site.lot;
+      const gridMin = -10;
+      const gridMaxX = lot ? Math.max(20, Math.ceil(lot.width + 5)) : 20;
+      const gridMaxY = lot ? Math.max(20, Math.ceil(lot.length + 5)) : 20;
 
       // Grade de referência, origem (0,0), eixos e escala (não persistidos como geometria)
-      const gGrid = el('g', { id: 'archGridGuide' }, g);
-      const gridColorMinor = this.nightMode ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.06)';
-      const gridColorMajor = this.nightMode ? 'rgba(148,163,184,0.18)' : 'rgba(15,23,42,0.14)';
-      for (let m = -5; m <= 20; m += 0.5) {
-        const isMajor = Math.abs(m - Math.round(m)) < 1e-6;
-        const px = m * U;
-        el('line', { x1: px, y1: -5 * U, x2: px, y2: 20 * U, stroke: isMajor ? gridColorMajor : gridColorMinor, 'stroke-width': isMajor ? 1 : 0.6 }, gGrid);
-        el('line', { x1: -5 * U, y1: px, x2: 20 * U, y2: px, stroke: isMajor ? gridColorMajor : gridColorMinor, 'stroke-width': isMajor ? 1 : 0.6 }, gGrid);
+      if (showGrid) {
+        const gGrid = el('g', { id: 'archGridGuide', 'pointer-events': 'none' }, g);
+        const gridColorMinor = this.nightMode ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.06)';
+        const gridColorMajor = this.nightMode ? 'rgba(148,163,184,0.18)' : 'rgba(15,23,42,0.14)';
+        for (let m = gridMin; m <= gridMaxX; m += 0.5) {
+          const isMajor = Math.abs(m - Math.round(m)) < 1e-6;
+          const px = m * U;
+          el('line', { x1: px, y1: gridMin * U, x2: px, y2: gridMaxY * U, stroke: isMajor ? gridColorMajor : gridColorMinor, 'stroke-width': isMajor ? 1 : 0.6 }, gGrid);
+        }
+        for (let m = gridMin; m <= gridMaxY; m += 0.5) {
+          const isMajor = Math.abs(m - Math.round(m)) < 1e-6;
+          const py = m * U;
+          el('line', { x1: gridMin * U, y1: py, x2: gridMaxX * U, y2: py, stroke: isMajor ? gridColorMajor : gridColorMinor, 'stroke-width': isMajor ? 1 : 0.6 }, gGrid);
+        }
+        // Eixos X / Y e Origem (0,0)
+        el('line', { x1: 0, y1: 0, x2: 2.0 * U, y2: 0, stroke: '#ef4444', 'stroke-width': 2 }, gGrid);
+        el('line', { x1: 0, y1: 0, x2: 0, y2: 2.0 * U, stroke: '#22c55e', 'stroke-width': 2 }, gGrid);
+        el('circle', { cx: 0, cy: 0, r: 4, fill: '#38bdf8', stroke: '#fff', 'stroke-width': 1.2 }, gGrid);
+        const tOrig = el('text', { x: 6, y: -6, 'font-size': 10, fill: '#64748b' }, gGrid);
+        tOrig.textContent = '0,0';
+        // Barra de escala (1 m)
+        el('line', { x1: 0, y1: -0.6 * U, x2: 1.0 * U, y2: -0.6 * U, stroke: this.nightMode ? '#cbd5e1' : '#334155', 'stroke-width': 2 }, gGrid);
+        const tScale = el('text', { x: 0.5 * U, y: -0.75 * U, 'text-anchor': 'middle', 'font-size': 10, fill: this.nightMode ? '#cbd5e1' : '#334155' }, gGrid);
+        tScale.textContent = this.formatCadLength(1);
       }
-      // Eixos X / Y e Origem (0,0)
-      el('line', { x1: 0, y1: 0, x2: 2.0 * U, y2: 0, stroke: '#ef4444', 'stroke-width': 2 }, gGrid);
-      el('line', { x1: 0, y1: 0, x2: 0, y2: 2.0 * U, stroke: '#22c55e', 'stroke-width': 2 }, gGrid);
-      el('circle', { cx: 0, cy: 0, r: 4, fill: '#38bdf8', stroke: '#fff', 'stroke-width': 1.2 }, gGrid);
-      const tOrig = el('text', { x: 6, y: -6, 'font-size': 10, fill: '#64748b' }, gGrid);
-      tOrig.textContent = '0,0';
-      // Barra de escala (1,00 m)
-      el('line', { x1: 0, y1: -0.6 * U, x2: 1.0 * U, y2: -0.6 * U, stroke: this.nightMode ? '#cbd5e1' : '#334155', 'stroke-width': 2 }, gGrid);
-      const tScale = el('text', { x: 0.5 * U, y: -0.75 * U, 'text-anchor': 'middle', 'font-size': 10, fill: this.nightMode ? '#cbd5e1' : '#334155' }, gGrid);
-      tScale.textContent = '1,00 m';
+
+      // 0.5 Terreno e Implantação integrados (quando site.lot existe e camada site ativa)
+      if (lot && showSite) {
+        this._renderGenericSite(g, site, showDims);
+      }
 
       const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
       if (!lvl || !lvl.entities) return;
 
+      const pl = (site && site.placement) || { x: 0, y: 0, rotationDeg: 0 };
+      const gB = el('g', {
+        id: 'archBuildingGroup',
+        transform: `translate(${(Number(pl.x) || 0) * U}, ${(Number(pl.y) || 0) * U}) rotate(${Number(pl.rotationDeg) || 0})`,
+      }, g);
+
       const isSel = (id) => Boolean(this.selectionManager && this.selectionManager.isSelected(id));
 
       // 1. Cômodos (polígonos)
-      const gRooms = el('g', { id: 'archRooms' }, g);
+      const gRooms = el('g', { id: 'archRooms' }, gB);
+      const roomFloorFill = (matId) => {
+        const key = String(matId || '').toLowerCase();
+        if (key.includes('grama') || key.includes('grass')) return this.nightMode ? '#14532d' : '#dcfce7';
+        if (key.includes('madeira') || key.includes('wood') || key.includes('deck')) return this.nightMode ? '#451a03' : '#fef3c7';
+        if (key.includes('concreto') || key.includes('cimento') || key.includes('steel')) return this.nightMode ? '#1e293b' : '#cbd5e1';
+        if (key.includes('ceram') || key.includes('azulej')) return this.nightMode ? '#172554' : '#dbeafe';
+        return this.nightMode ? '#1e293b' : '#e2e8f0';
+      };
       for (const r of lvl.entities.rooms || []) {
         if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
         const pts = r.boundary.map((p) => `${p.x * U},${p.y * U}`).join(' ');
         const poly = el('polygon', {
           points: pts,
-          fill: this.nightMode ? '#1e293b' : '#e2e8f0',
+          fill: roomFloorFill(r.floorMaterialId),
           stroke: isSel(r.id) ? '#38bdf8' : '#94a3b8',
           'stroke-width': isSel(r.id) ? 2.5 : 1,
+          'data-entity-type': 'room',
+          'data-entity-id': r.id,
           style: 'cursor:pointer',
         }, gRooms);
         poly.addEventListener('click', (ev) => {
+          if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
           ev.stopPropagation();
           if (this.selectionManager) {
             this.selectionManager.select({ entityType: 'room', entityId: r.id, levelId: lvl.id }, ev.shiftKey);
-            this.render();
           }
+          if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+            this.callbacks.onSelectEntity('room', r.id);
+          }
+          this.render();
         });
         const cx = (r.boundary.reduce((s, p) => s + p.x, 0) / r.boundary.length) * U;
         const cy = (r.boundary.reduce((s, p) => s + p.y, 0) / r.boundary.length) * U;
-        const tName = el('text', { x: cx, y: cy - 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: this.nightMode ? '#f1f5f9' : '#0f172a' }, gRooms);
+        const tName = el('text', { x: cx, y: cy - 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, fill: this.nightMode ? '#f1f5f9' : '#0f172a', 'pointer-events': 'none' }, gRooms);
         tName.textContent = r.name;
-        const tArea = el('text', { x: cx, y: cy + 12, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#64748b' }, gRooms);
+        const tArea = el('text', { x: cx, y: cy + 12, 'text-anchor': 'middle', 'font-size': 10.5, fill: '#64748b', 'pointer-events': 'none' }, gRooms);
         tArea.textContent = `${Number(r.floorArea || 0).toFixed(2).replace('.', ',')} m²`;
       }
 
       // 2. Paredes e aberturas
-      const gWalls = el('g', { id: 'archWalls' }, g);
+      const gWalls = el('g', { id: 'archWalls' }, gB);
       const wallMap = new Map();
       for (const w of lvl.entities.walls || []) {
         wallMap.set(w.id, w);
@@ -1793,14 +2288,88 @@
           stroke: isSel(w.id) ? '#38bdf8' : (this.nightMode ? '#cbd5e1' : '#1e293b'),
           'stroke-width': Math.max(4, (w.thickness || 0.15) * U),
           'stroke-linecap': 'square',
+          'data-wall-id': w.id,
+          'data-entity-type': 'wall',
+          'data-entity-id': w.id,
           style: 'cursor:pointer',
         }, gWalls);
+        if (w.assemblyId === 'wall-drywall-standard') {
+          const dx = w.end.x - w.start.x;
+          const dy = w.end.y - w.start.y;
+          const lenM = Math.hypot(dx, dy);
+          if (lenM > 0.05) {
+            const ap = w.assemblyParams || {};
+            const spacingM = Number(ap.studSpacingM) > 0 ? Number(ap.studSpacingM) : 0.60;
+            const layersPerSide = Number(ap.layersPerSide) === 2 ? 2 : 1;
+            const boardThickMm = Number(ap.boardThicknessMm) > 0 ? Number(ap.boardThicknessMm) : 12.5;
+            const boardOffPx = Math.max(2, ((w.thickness || 0.095) * U) / 2 - Math.max(0.8, (boardThickMm * layersPerSide * U) / 1000));
+            const halfThickPx = Math.max(2, ((w.thickness || 0.095) * U) / 2);
+            const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+            const lenPx = lenM * U;
+            const gDw = el('g', {
+              transform: `translate(${w.start.x * U}, ${w.start.y * U}) rotate(${angleDeg})`,
+              'pointer-events': 'none',
+              'data-drywall-detail': w.id,
+            }, gWalls);
+            if (ap.includeInsulation !== false) {
+              el('rect', {
+                x: 0,
+                y: -boardOffPx + 1,
+                width: lenPx,
+                height: Math.max(1.5, (boardOffPx - 1) * 2),
+                fill: this.nightMode ? 'rgba(250, 204, 21, 0.24)' : 'rgba(245, 158, 11, 0.25)',
+              }, gDw);
+            }
+            // Faces de gesso acartonado
+            el('line', { x1: 0, y1: -halfThickPx + 0.8, x2: lenPx, y2: -halfThickPx + 0.8, stroke: '#38bdf8', 'stroke-width': 1.2 }, gDw);
+            el('line', { x1: 0, y1: halfThickPx - 0.8, x2: lenPx, y2: halfThickPx - 0.8, stroke: '#38bdf8', 'stroke-width': 1.2 }, gDw);
+            // Montantes reais espaçados conforme studSpacingM (e nos extremos)
+            const studCount = Math.floor(lenM / spacingM) + 1;
+            const studPositions = [];
+            for (let i = 0; i < studCount; i++) {
+              studPositions.push(Math.min(lenM, i * spacingM));
+            }
+            if (lenM - studPositions[studPositions.length - 1] > 0.08) studPositions.push(lenM);
+            // Reforços nas ombreiras das aberturas hospedadas
+            for (const op of (lvl.entities.openings || []).filter((o) => o.hostWallId === w.id)) {
+              const halfOp = (op.width || 0.8) / 2;
+              studPositions.push(Math.max(0.02, op.position - halfOp));
+              studPositions.push(Math.min(lenM - 0.02, op.position + halfOp));
+            }
+            for (const sx of studPositions) {
+              const sxPx = sx * U;
+              el('line', {
+                x1: sxPx,
+                y1: -boardOffPx,
+                x2: sxPx,
+                y2: boardOffPx,
+                stroke: isSel(w.id) ? '#0ea5e9' : '#e2e8f0',
+                'stroke-width': 1.8,
+              }, gDw);
+            }
+          }
+        } else if (w.assemblyId) {
+          el('line', {
+            x1: w.start.x * U,
+            y1: w.start.y * U,
+            x2: w.end.x * U,
+            y2: w.end.y * U,
+            stroke: '#38bdf8',
+            'stroke-width': 1.4,
+            'stroke-dasharray': '4 3',
+            'pointer-events': 'none',
+          }, gWalls);
+        }
         wEl.addEventListener('click', (ev) => {
+          if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
           ev.stopPropagation();
           if (this.selectionManager) {
             this.selectionManager.select({ entityType: 'wall', entityId: w.id, levelId: lvl.id }, ev.shiftKey);
-            this.render();
           }
+          if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+            this.callbacks.onSelectEntity('wall', w.id);
+          }
+          this.render();
         });
       }
 
@@ -1821,63 +2390,100 @@
           y2: (cy + uy * half) * U,
           stroke: isSel(op.id) ? '#34d399' : (op.type === 'door' ? '#f59e0b' : '#38bdf8'),
           'stroke-width': Math.max(5, (host.thickness || 0.15) * U + 2),
+          'data-entity-type': 'opening',
+          'data-entity-id': op.id,
           style: 'cursor:pointer',
         }, gWalls);
         opEl.addEventListener('click', (ev) => {
+          if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
           ev.stopPropagation();
           if (this.selectionManager) {
             this.selectionManager.select({ entityType: 'opening', entityId: op.id, levelId: lvl.id }, ev.shiftKey);
-            this.render();
           }
+          if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+            this.callbacks.onSelectEntity('opening', op.id);
+          }
+          this.render();
         });
       }
 
-      // Cotas automáticas das paredes
-      const gDims = el('g', { id: 'archWallDims' }, g);
-      for (const w of lvl.entities.walls || []) {
-        const len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
-        if (len < 0.1) continue;
-        const mx = ((w.start.x + w.end.x) / 2) * U;
-        const my = ((w.start.y + w.end.y) / 2) * U;
-        const tDim = el('text', {
-          x: mx, y: my - 8, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 600,
-          fill: this.nightMode ? '#94a3b8' : '#334155',
-        }, gDims);
-        tDim.textContent = fmtM(len);
+      // Cotas automáticas das paredes (deslocadas perpendicularmente e alinhadas ao ângulo)
+      if (showDims) {
+        const gDims = el('g', { id: 'archWallDims', 'pointer-events': 'none' }, gB);
+        for (const w of lvl.entities.walls || []) {
+          const len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+          if (len < 0.1) continue;
+          const halfThick = Math.max(4, (w.thickness || 0.15) * U) / 2;
+          this._drawOrientedWallDim(
+            gDims,
+            w.start.x * U,
+            w.start.y * U,
+            w.end.x * U,
+            w.end.y * U,
+            this.formatCadLength(len),
+            { offset: halfThick + 12 }
+          );
+        }
       }
 
       // 3. Móveis
-      const gFurn = el('g', { id: 'archFurniture' }, g);
-      for (const f of lvl.entities.furniture || []) {
-        const fw = (f.dimensions?.w || 0.8) * U;
-        const fh = (f.dimensions?.h || 0.8) * U;
-        const fx = f.position.x * U;
-        const fy = f.position.y * U;
-        const grp = el('g', { transform: `translate(${fx},${fy}) rotate(${f.rotation || 0})`, style: 'cursor:pointer' }, gFurn);
-        el('rect', {
-          x: -fw / 2,
-          y: -fh / 2,
-          width: fw,
-          height: fh,
-          rx: 3,
-          fill: isSel(f.id) ? 'rgba(56, 189, 248, 0.35)' : 'rgba(148, 163, 184, 0.35)',
-          stroke: isSel(f.id) ? '#38bdf8' : '#475569',
-          'stroke-width': isSel(f.id) ? 2 : 1.2,
-        }, grp);
-        const tf = el('text', { x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 9.5, fill: this.nightMode ? '#f8fafc' : '#0f172a' }, grp);
-        tf.textContent = f.label || f.type;
-        grp.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          if (this.selectionManager) {
-            this.selectionManager.select({ entityType: 'furniture', entityId: f.id, levelId: lvl.id }, ev.shiftKey);
-            this.render();
+      if (showFurniture) {
+        const gFurn = el('g', { id: 'archFurniture' }, gB);
+        for (const f of lvl.entities.furniture || []) {
+          const fw = (f.dimensions?.w || 0.8) * U;
+          const fh = (f.dimensions?.h || 0.8) * U;
+          const fx = f.position.x * U;
+          const fy = f.position.y * U;
+          const selected = isSel(f.id);
+          const grp = el('g', {
+            transform: `translate(${fx},${fy}) rotate(${f.rotation || 0})`,
+            'data-entity-type': 'furniture',
+            'data-entity-id': f.id,
+            style: 'cursor:pointer',
+          }, gFurn);
+          el('rect', {
+            x: -fw / 2,
+            y: -fh / 2,
+            width: fw,
+            height: fh,
+            rx: 3,
+            fill: selected ? 'rgba(56, 189, 248, 0.35)' : 'rgba(148, 163, 184, 0.35)',
+            stroke: selected ? '#38bdf8' : '#475569',
+            'stroke-width': selected ? 2.4 : 1.2,
+          }, grp);
+          if (selected) {
+            el('rect', {
+              x: -fw / 2 - 3,
+              y: -fh / 2 - 3,
+              width: fw + 6,
+              height: fh + 6,
+              rx: 5,
+              fill: 'none',
+              stroke: '#38bdf8',
+              'stroke-width': 1.5,
+              'stroke-dasharray': '4 3',
+              'pointer-events': 'none',
+            }, grp);
           }
-        });
+          const tf = el('text', { x: 0, y: 4, 'text-anchor': 'middle', 'font-size': 9.5, fill: this.nightMode ? '#f8fafc' : '#0f172a', 'pointer-events': 'none' }, grp);
+          tf.textContent = f.label || f.type;
+          grp.addEventListener('click', (ev) => {
+            if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
+            ev.stopPropagation();
+            if (this.selectionManager) {
+              this.selectionManager.select({ entityType: 'furniture', entityId: f.id, levelId: lvl.id }, ev.shiftKey);
+            }
+            if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+              this.callbacks.onSelectEntity('furniture', f.id);
+            }
+            this.render();
+          });
+        }
       }
 
       // 4. Preview de desenho CAD + indicador de Snap
       if (this.cadDraft) {
-        const gDraft = el('g', { id: 'archCadDraft' }, g);
+        const gDraft = el('g', { id: 'archCadDraft', 'pointer-events': 'none' }, gB);
         const s = this.cadDraft.start;
         const h = this.cadDraft.hover || s;
         if (this.cadDraft.tool === 'wall') {
@@ -1886,8 +2492,15 @@
             stroke: '#38bdf8', 'stroke-width': 0.15 * U, 'stroke-dasharray': '6 4', opacity: 0.85,
           }, gDraft);
           const len = Math.hypot(h.x - s.x, h.y - s.y);
-          const lbl = el('text', { x: ((s.x + h.x) / 2) * U, y: ((s.y + h.y) / 2) * U - 10, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#0284c7' }, gDraft);
-          lbl.textContent = fmtM(len);
+          this._drawOrientedWallDim(
+            gDraft,
+            s.x * U,
+            s.y * U,
+            h.x * U,
+            h.y * U,
+            this.formatCadLength(len),
+            { offset: 0.15 * U / 2 + 12, fontSize: 11, fontWeight: 700, fill: '#0284c7' }
+          );
         } else if (this.cadDraft.tool === 'room') {
           const x0 = Math.min(s.x, h.x), y0 = Math.min(s.y, h.y);
           const w = Math.abs(h.x - s.x), ht = Math.abs(h.y - s.y);
@@ -1896,7 +2509,7 @@
             fill: 'rgba(56, 189, 248, 0.15)', stroke: '#38bdf8', 'stroke-width': 2, 'stroke-dasharray': '5 3',
           }, gDraft);
           const lbl = el('text', { x: (x0 + w / 2) * U, y: (y0 + ht / 2) * U, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#0284c7' }, gDraft);
-          lbl.textContent = `${fmtM(w)} × ${fmtM(ht)}`;
+          lbl.textContent = `${this.formatCadLength(w)} × ${this.formatCadLength(ht)}`;
         }
         if (this.cadDraft.snap) {
           el('circle', {
@@ -1905,6 +2518,10 @@
           }, gDraft);
         }
       }
+
+      // 5. Camada Trena (no espaço do edifício #archBuildingGroup)
+      this.gMeasure = el('g', { id: 'layerMeasure', 'pointer-events': 'none' }, gB);
+      this._renderMeasureOverlay();
     }
 
     cancelDraft() {

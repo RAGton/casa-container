@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GarCAD — PoC Path Tracing (Missão R0)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #viewportWrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #020617;
+      position: relative;
+      overflow: hidden;
+      padding: 16px;
+    }
+    canvas#renderCanvas {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      background: #000;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+    #panel {
+      width: 340px;
+      background: #1e293b;
+      border-left: 1px solid #334155;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+      font-size: 13px;
+    }
+    h1 { font-size: 16px; font-weight: 700; color: #f8fafc; }
+    .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+    .card {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #94a3b8;
+    }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #cbd5e1; }
+    select, input[type="number"] {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+    }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover:not(:disabled) { background: #1d4ed8; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #334155; }
+    button.secondary:hover:not(:disabled) { background: #475569; }
+    button.danger { background: #dc2626; }
+    button.danger:hover:not(:disabled) { background: #b91c1c; }
+    button.success { background: #059669; }
+    button.success:hover:not(:disabled) { background: #047857; }
+    .progress-bar {
+      width: 100%;
+      height: 8px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid #334155;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #3b82f6, #10b981);
+      transition: width 0.1s linear;
+    }
+    .kv { display: flex; justify-content: space-between; font-size: 12px; gap: 8px; }
+    .kv span:first-child { color: #94a3b8; }
+    .kv span:last-child { color: #f8fafc; font-family: ui-monospace, monospace; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #1e40af;
+      color: #dbeafe;
+    }
+    .badge.ok { background: #065f46; color: #d1fae5; }
+    .badge.warn { background: #92400e; color: #fef3c7; }
+    .badge.err { background: #991b1b; color: #fee2e2; }
+    #statusBanner {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      pointer-events: none;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../node_modules/three/build/three.module.js",
+        "three/examples/jsm/": "../node_modules/three/examples/jsm/",
+        "three-mesh-bvh": "../node_modules/three-mesh-bvh/src/index.js",
+        "three-gpu-pathtracer": "../node_modules/three-gpu-pathtracer/src/index.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewportWrap">
+    <canvas id="renderCanvas"></canvas>
+    <div id="statusBanner">Inicializando…</div>
+  </div>
+
+  <aside id="panel">
+    <div>
+      <h1>GarCAD — PoC Path Tracing</h1>
+      <div class="sub">Missão R0 • Three.js 0.187.0 + three-gpu-pathtracer 0.0.28 (WebGL2)</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Modo e Resolução</div>
+      <div class="row">
+        <button id="btnModeInteractive" class="secondary">Interactive</button>
+        <button id="btnModePhotoreal">Photoreal (PT)</button>
+      </div>
+      <label>
+        Resolução de renderização / exportação
+        <select id="selectResolution">
+          <option value="1280x720" selected>1280 × 720 (HD)</option>
+          <option value="1920x1080">1920 × 1080 (Full HD)</option>
+          <option value="2560x1440">2560 × 1440 (QHD)</option>
+        </select>
+      </label>
+      <div class="row">
+        <label>
+          Amostras alvo
+          <input id="inputTargetSamples" type="number" min="4" max="2048" step="4" value="64" />
+        </label>
+        <label>
+          Bounces
+          <input id="inputBounces" type="number" min="1" max="12" step="1" value="5" />
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Controle do Path Tracing</div>
+      <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+      <div class="kv"><span>Status</span><span id="statStatus" class="badge">Pronto</span></div>
+      <div class="kv"><span>Amostras</span><span id="statSamples">0 / 64</span></div>
+      <div class="kv"><span>Progresso</span><span id="statPercent">0%</span></div>
+      <div class="kv"><span>Inicialização BVH</span><span id="statInitMs">-</span></div>
+      <div class="kv"><span>Tempo decorrido</span><span id="statElapsed">-</span></div>
+      <div class="kv"><span>Velocidade</span><span id="statSps">-</span></div>
+      <div class="row">
+        <button id="btnStart">Iniciar PT</button>
+        <button id="btnCancel" class="danger" disabled>Cancelar</button>
+      </div>
+      <button id="btnExportPng" class="success">Exportar PNG</button>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Telemetria WebGL2 / GPU</div>
+      <div class="kv"><span>Renderer</span><span id="statGpu">-</span></div>
+      <div class="kv"><span>Canvas</span><span id="statCanvasSize">-</span></div>
+      <div class="kv"><span>Geometrias / Texturas</span><span id="statMemory">-</span></div>
+      <div class="kv"><span>EXT_color_buffer_float</span><span id="statExtFloat">-</span></div>
+      <div class="kv"><span>EXT_float_blend</span><span id="statExtBlend">-</span></div>
+      <div class="kv"><span>Erros</span><span id="statErrors">0</span></div>
+    </div>
+  </aside>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

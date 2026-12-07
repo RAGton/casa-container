@@ -1,2 +1,8 @@
 node_modules/
 .playwright-mcp/
+.codegraph/
+*.log
+.env
+.env.*
+val-2d-ti.png
+val-3d-ti.png

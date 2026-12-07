@@ -2,10 +2,13 @@
   --bg-app: #090b0f;
   --bg-panel: #101319;
   --bg-card: #161a23;
+  --bg-elevated: #1c222e;
   --bg-board: #eef1f4;
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
   --text-main: #f1f5f9;
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
   --text-muted: #8b95a5;
   --accent: #38bdf8;
   --accent-primary: #f8fafc;
@@ -712,7 +715,7 @@ body.night-mode .viewport-area {
   max-width: 1180px;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -736,7 +739,12 @@ body.night-mode .viewport-area {
   grid-column: span 2;
 }
 
+.section-grid:not(.two-col) > .span-2 {
+  grid-column: 1 / -1;
+}
+
 .card {
+  min-width: 0;
   background: var(--bg-panel);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -2293,4 +2301,749 @@ body.free-cad-mode:not(.dashboard-active) .cad-tool-rail {
   border-radius: 14px;
   padding: 40px 20px;
   text-align: center;
+}
+
+/* ================= OBRA 3D — TOOLBAR AGRUPADA GARCAD ================= */
+body.free-cad-mode .v14-only-3d,
+body.free-cad-mode .tab-btn[data-view="lot"] {
+  display: none !important;
+}
+
+.toolbar-3d {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 18;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.tb3d-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(22, 29, 38, 0.92);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.tb3d-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tb3d-btn.icon-only {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.tb3d-btn:hover {
+  background: var(--bg-card);
+  color: var(--text-main);
+}
+
+.tb3d-btn.active {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.pop-3d {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 240px;
+  max-width: 340px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(22, 29, 38, 0.96);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  z-index: 25;
+}
+
+.pop-3d.pop-right {
+  left: auto;
+  right: 0;
+}
+
+.pop-3d.hidden {
+  display: none;
+}
+
+#view3d .solar-control.pop-3d,
+#view3d .palette-control.pop-3d {
+  top: calc(100% + 6px);
+  right: 0;
+  left: auto;
+  width: 260px;
+}
+
+#view3d .stepper-panel.pop-3d {
+  position: absolute;
+  top: auto;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  max-width: none;
+}
+
+.pop-3d-title {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.pop-3d-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.pop-3d-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* Modal de Criação de Projeto (Vazio / Template) */
+.create-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.create-modal.hidden {
+  display: none;
+}
+
+.create-dialog {
+  width: min(760px, 100%);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+}
+
+.create-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.create-header h3 {
+  font-size: 16px;
+  margin-bottom: 2px;
+}
+
+.create-mode-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.create-mode-tabs .tool-btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.template-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.template-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.template-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+}
+
+.template-thumb svg {
+  width: 100%;
+  max-height: 82px;
+  height: auto;
+  display: block;
+  border-radius: 6px;
+}
+
+.template-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.template-badge {
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent);
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 10px;
+}
+
+.template-highlights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.template-highlights span {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-secondary);
+}
+
+.create-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.create-span-2 {
+  grid-column: span 2;
+}
+
+.create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.create-field input,
+.create-field select {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12.5px;
+}
+
+.create-error {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+  font-size: 12px;
+}
+
+.create-error.hidden,
+.create-section.hidden,
+#createLotFields.hidden,
+#createStreetField.hidden {
+  display: none;
+}
+
+.create-footer {
+  margin-top: 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ====== Refinamento Global GarCAD: Tabelas, Empty States, Perfis, Toasts e Mobile ====== */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.free-cad-mode #btnEditFurn,
+body.free-cad-mode #btnMeasure {
+  display: none;
+}
+
+body.full-width-view .cad-tool-rail,
+body.full-width-view .sidebar {
+  display: none !important;
+}
+
+body.full-width-view .canvas-stage,
+body.full-width-view .view-panel.active {
+  width: 100%;
+}
+
+body.full-width-view .section-view {
+  max-width: 1320px;
+  margin: 0 auto;
+}
+
+.empty-view-card {
+  max-width: 680px;
+  margin: 32px auto;
+  padding: 28px 24px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-strong);
+  border-radius: 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.empty-view-card h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text-main);
+}
+
+.empty-view-card p {
+  margin: 0;
+  max-width: 520px;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.empty-view-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.price-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.price-badge-user {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.price-badge-ref {
+  background: rgba(56, 189, 248, 0.14);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+}
+
+.price-badge-unknown {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.compras-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.compras-filter-bar input[type="search"],
+.compras-filter-bar input[type="text"] {
+  flex: 1 1 220px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.compras-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* Seletor de Perfil Local (ownerId) */
+.owner-switcher-wrap {
+  position: relative;
+}
+
+.owner-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 240px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.owner-menu.hidden {
+  display: none;
+}
+
+.owner-menu-title {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding: 2px 4px;
+}
+
+.owner-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.owner-item.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.owner-create-row {
+  display: flex;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.owner-create-row input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+/* Camadas CAD no painel lateral */
+.cad-layers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.cad-layers-grid label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+/* Toast leve substituindo alert() */
+.garcad-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 120;
+  max-width: 380px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-main);
+  font-size: 12.5px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.garcad-toast.toast-warn {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+.garcad-toast.toast-error {
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.garcad-toast.hidden {
+  display: none;
+}
+
+/* Modal de diálogo leve (Renomear / Confirmar) */
+.garcad-dialog-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: rgba(7, 11, 17, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.garcad-dialog-modal.hidden {
+  display: none;
+}
+
+.garcad-dialog-card {
+  width: 100%;
+  max-width: 400px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.garcad-dialog-card h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.garcad-dialog-card p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.garcad-dialog-card input {
+  width: 100%;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.garcad-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.template-gallery {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+@media (max-width: 640px) {
+  .toolbar-actions {
+    flex-wrap: wrap;
+  }
+  #view3d .pop-3d {
+    max-height: 46vh;
+    overflow-y: auto;
+  }
+}
+
+/* ==================== CONSTRUCTION INTELLIGENCE INSPECTOR & PROCUREMENT ==================== */
+.insp-spec-status {
+  padding: 7px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.4;
+  margin-bottom: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+.insp-spec-status.explicit {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.08);
+}
+.insp-spec-status.hypothesis {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.insp-comp-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.insp-comp-item {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-app);
+  padding: 4px 7px;
+}
+
+.insp-comp-item summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  list-style: none;
+}
+
+.insp-comp-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.insp-comp-role {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.insp-comp-details {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 10.8px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.insp-comp-details code {
+  font-size: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  padding: 1px 4px;
+  border-radius: 4px;
+  word-break: break-word;
+}
+
+.insp-comp-price-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.insp-comp-price {
+  width: 72px;
+  padding: 2px 5px;
+  font-size: 11px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.cmp-req-meta {
+  font-size: 11px;
+  color: #7dd3fc;
+  margin-top: 2px;
+}
+
+.cmp-source-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+
+.cmp-sup-pending {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 999px;
+  padding: 1px 7px;
+  margin-bottom: 4px;
+}
+
+.cmp-sup-ok {
+  font-size: 10.5px;
+  color: #34d399;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.cmp-sup-ok a {
+  color: #38bdf8;
+  text-decoration: underline;
+}
+
+.cmp-fornecedor,
+.cmp-link {
+  font-size: 11px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-main);
 }

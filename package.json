@@ -11,5 +11,9 @@
   "license": "ISC",
   "dependencies": {
     "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "three-gpu-pathtracer": "^0.0.28",
+    "three-mesh-bvh": "^0.10.0"
   }
 }

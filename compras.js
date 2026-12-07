@@ -16,6 +16,18 @@
   const STORE_META = 'compras_meta';
   const LS_FALLBACK = 'casa_container_compras_v1';
 
+  function hasLocalStorage() {
+    try {
+      return !!(root && root.localStorage && typeof root.localStorage.getItem === 'function');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function normalizeProjectId(projectId) {
+    return String(projectId === undefined || projectId === null ? '' : projectId).trim();
+  }
+
   // ======================= BANCO DE DADOS (IndexedDB + fallback) =======================
   const ComprasDB = {
     db: null,
@@ -44,11 +56,13 @@
     },
 
     async loadAll() {
-      if (this.useFallback) {
-        try {
-          this.memory = JSON.parse(root.localStorage.getItem(LS_FALLBACK) || '{}');
-        } catch (_) {
-          this.memory = {};
+      if (this.useFallback || !this.db) {
+        if (hasLocalStorage()) {
+          try {
+            this.memory = JSON.parse(root.localStorage.getItem(LS_FALLBACK) || '{}');
+          } catch (_) {
+            this.memory = {};
+          }
         }
         return this.memory;
       }
@@ -77,10 +91,12 @@
 
     async put(rec) {
       this.memory[rec.id] = Object.assign({}, this.memory[rec.id], rec);
-      if (this.useFallback) {
-        try {
-          root.localStorage.setItem(LS_FALLBACK, JSON.stringify(this.memory));
-        } catch (_) {}
+      if (this.useFallback || !this.db) {
+        if (hasLocalStorage()) {
+          try {
+            root.localStorage.setItem(LS_FALLBACK, JSON.stringify(this.memory));
+          } catch (_) {}
+        }
         return this.memory[rec.id];
       }
       return new Promise((resolve) => {
@@ -97,10 +113,12 @@
 
     async remove(id) {
       delete this.memory[id];
-      if (this.useFallback) {
-        try {
-          root.localStorage.setItem(LS_FALLBACK, JSON.stringify(this.memory));
-        } catch (_) {}
+      if (this.useFallback || !this.db) {
+        if (hasLocalStorage()) {
+          try {
+            root.localStorage.setItem(LS_FALLBACK, JSON.stringify(this.memory));
+          } catch (_) {}
+        }
         return;
       }
       return new Promise((resolve) => {
@@ -117,10 +135,12 @@
 
     async clear() {
       this.memory = {};
-      if (this.useFallback) {
-        try {
-          root.localStorage.removeItem(LS_FALLBACK);
-        } catch (_) {}
+      if (this.useFallback || !this.db) {
+        if (hasLocalStorage()) {
+          try {
+            root.localStorage.removeItem(LS_FALLBACK);
+          } catch (_) {}
+        }
         return;
       }
       return new Promise((resolve) => {
@@ -135,8 +155,83 @@
       });
     },
 
+    async loadForProject(projectId) {
+      const pid = normalizeProjectId(projectId);
+      if (!pid) return {};
+      const prefix = `${pid}::`;
+      await this.loadAll();
+      const out = {};
+      for (const key of Object.keys(this.memory)) {
+        if (!key.startsWith(prefix)) continue;
+        const itemId = key.slice(prefix.length);
+        if (!itemId) continue;
+        const rec = Object.assign({}, this.memory[key], { id: itemId });
+        delete rec.projectId;
+        delete rec.itemId;
+        out[itemId] = rec;
+      }
+      return out;
+    },
+
+    async putForProject(projectId, rec) {
+      const pid = normalizeProjectId(projectId);
+      if (!pid || !rec || !rec.id) return null;
+      const prefix = `${pid}::`;
+      const rawId = String(rec.id);
+      const itemId = rawId.startsWith(prefix) ? rawId.slice(prefix.length) : rawId;
+      if (!itemId) return null;
+      const compositeId = `${prefix}${itemId}`;
+      const stored = Object.assign({}, this.memory[compositeId], rec, {
+        id: compositeId,
+        projectId: pid,
+        itemId,
+      });
+      await this.put(stored);
+      const logical = Object.assign({}, stored, { id: itemId });
+      delete logical.projectId;
+      delete logical.itemId;
+      return logical;
+    },
+
+    async clearProject(projectId) {
+      const pid = normalizeProjectId(projectId);
+      if (!pid) return;
+      const prefix = `${pid}::`;
+      for (const key of Object.keys(this.memory)) {
+        if (key.startsWith(prefix)) delete this.memory[key];
+      }
+      if (this.useFallback || !this.db) {
+        if (hasLocalStorage()) {
+          try {
+            root.localStorage.setItem(LS_FALLBACK, JSON.stringify(this.memory));
+          } catch (_) {}
+        }
+        return;
+      }
+      return new Promise((resolve) => {
+        try {
+          const tx = this.db.transaction(STORE_ITENS, 'readwrite');
+          const store = tx.objectStore(STORE_ITENS);
+          const req = store.openCursor();
+          req.onsuccess = () => {
+            const cur = req.result;
+            if (cur) {
+              if (cur.value && typeof cur.value.id === 'string' && cur.value.id.startsWith(prefix)) {
+                cur.delete();
+              }
+              cur.continue();
+            }
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch (_) {
+          resolve();
+        }
+      });
+    },
+
     async setMeta(k, v) {
-      if (this.useFallback) return;
+      if (this.useFallback || !this.db) return;
       return new Promise((resolve) => {
         try {
           const tx = this.db.transaction(STORE_META, 'readwrite');
@@ -414,13 +509,128 @@
     ];
   }
 
+  // ======================= CATÁLOGO DINÂMICO (PROJETOS FREE_CAD) =======================
+  const CATEGORIAS_PROJETO = [
+    { id: 'terreno', nome: '1 · Terreno, muros e implantação', icone: '⛏️' },
+    { id: 'estrutura_paredes', nome: '2 · Estrutura, paredes e composições', icone: '🧱' },
+    { id: 'esquadrias', nome: '3 · Esquadrias, portas e janelas', icone: '🚪' },
+    { id: 'pisos_acabamentos', nome: '4 · Pisos, forros e acabamentos', icone: '🎨' },
+    { id: 'mobiliario', nome: '5 · Mobiliário e equipamentos', icone: '🛋️' },
+  ];
+
+  const PROJECT_STAGE_BY_NUM = {
+    1: 'terreno',
+    2: 'estrutura_paredes',
+    3: 'esquadrias',
+    4: 'pisos_acabamentos',
+    5: 'mobiliario',
+  };
+
+  function buildProjectComprasCatalog(projectQuantities, projectCost, estadoMap) {
+    if (
+      !projectQuantities ||
+      projectQuantities.isEmpty ||
+      !Array.isArray(projectQuantities.items) ||
+      projectQuantities.items.length === 0
+    ) {
+      return [];
+    }
+
+    const estado = estadoMap && typeof estadoMap === 'object' ? estadoMap : {};
+    const costByKey = {};
+    if (projectCost && Array.isArray(projectCost.items)) {
+      for (const ci of projectCost.items) {
+        if (!ci) continue;
+        const key = ci.itemKey || ci.priceKey || ci.id;
+        if (key) costByKey[key] = ci;
+      }
+    }
+
+    const validCatIds = new Set(CATEGORIAS_PROJETO.map((c) => c.id));
+    const flat = [];
+
+    for (const item of projectQuantities.items) {
+      if (!item || !item.itemKey) continue;
+      const costItem = costByKey[item.itemKey] || null;
+      const catId = validCatIds.has(item.stageId)
+        ? item.stageId
+        : (PROJECT_STAGE_BY_NUM[item.stage] || 'estrutura_paredes');
+
+      let unitPrice = 0;
+      if (costItem && costItem.unitPrice !== undefined && costItem.unitPrice !== null && Number.isFinite(Number(costItem.unitPrice))) {
+        unitPrice = Number(costItem.unitPrice);
+      } else if (item.unitPrice !== undefined && item.unitPrice !== null && Number.isFinite(Number(item.unitPrice))) {
+        unitPrice = Number(item.unitPrice);
+      }
+
+      const obsParts = [];
+      if (item.role && item.role !== item.spec) obsParts.push(String(item.role));
+      if (item.sourceInfo) obsParts.push(String(item.sourceInfo));
+      else if (item.dataSource) obsParts.push(String(item.dataSource));
+      if (costItem && costItem.source && !obsParts.includes(String(costItem.source))) {
+        obsParts.push(String(costItem.source));
+      }
+      const sourceInfo = obsParts.join(' · ');
+
+      const st = estado[item.itemKey];
+      const requiredQty = Number.isFinite(Number(item.finalQuantity)) ? Number(item.finalQuantity) : (Number(item.purchaseQuantity) || 0);
+      const supplierConfirmed = (st && st.fornecedor ? String(st.fornecedor).trim() : '') || (costItem && costItem.supplier) || null;
+      const supplierUrl = (st && st.link ? String(st.link).trim() : '') || (costItem && costItem.supplierUrl) || null;
+      const consultedAt = (st && st.consultedAt ? String(st.consultedAt).trim() : '') || (costItem && costItem.consultedAt) || null;
+
+      const buyItem = {
+        id: item.itemKey,
+        cat: catId,
+        nome: item.name || item.itemKey,
+        spec: item.spec || item.commercialUnit || '',
+        un: item.commercialUnit || item.unit || 'un',
+        requiredQty,
+        requiredUnit: item.unit || item.commercialUnit || 'un',
+        commercialPack: item.commercialUnit || item.unit || 'un',
+        packCount: Number.isFinite(Number(item.purchaseQuantity)) ? Number(item.purchaseQuantity) : 0,
+        preco: unitPrice,
+        qty: Number.isFinite(Number(item.purchaseQuantity)) ? Number(item.purchaseQuantity) : 0,
+        priceType: costItem ? (costItem.priceType || 'unknown') : 'unknown',
+        priceSource: (costItem && costItem.source) || sourceInfo || 'Sem fonte confirmada',
+        supplier: supplierConfirmed,
+        supplierUrl,
+        consultedAt,
+        obs: sourceInfo,
+      };
+
+      if (st) {
+        if (st.qtd !== undefined && st.qtd !== null && st.qtd !== '' && Number.isFinite(Number(st.qtd))) {
+          buyItem.qty = Number(st.qtd);
+          buyItem.packCount = Number(st.qtd);
+        }
+        if (st.preco !== undefined && st.preco !== null && st.preco !== '' && Number.isFinite(Number(st.preco))) {
+          buyItem.preco = Number(st.preco);
+        }
+        if (st.nota !== undefined && st.nota !== null && st.nota !== '') {
+          buyItem.obsSalvo = String(st.nota);
+        }
+      }
+
+      flat.push(buyItem);
+    }
+
+    if (flat.length === 0) return [];
+
+    const cats = CATEGORIAS_PROJETO
+      .map((cat) => ({ cat, itens: flat.filter((i) => i.cat === cat.id) }))
+      .filter((c) => c.itens.length > 0);
+
+    return resumoPorCategoria(cats, { estado });
+  }
+
   // ======================= CUSTO POR TÓPICO (Gastos gerais) =======================
   function resumoPorCategoria(categorias, ctx) {
+    const estado = (ctx && ctx.estado) || {};
     const res = categorias.map((c) => {
       const itens = c.itens.map((it) => {
         const qty = typeof it.qty === 'function' ? Number(it.qty(ctx)) || 0 : Number(it.qty) || 0;
         const preco = Number(it.preco) || 0;
-        const st = ctx.estado[it.id] || {};
+        const st = estado[it.id] || {};
         const pago = st.pago !== undefined && st.pago !== null && st.pago !== '' ? Number(st.pago) : null;
         const status = st.status || 'pendente';
         const custo = qty * preco;
@@ -436,6 +646,35 @@
   }
 
   // ================================ UI ====================================
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function normalizeFilterStatus(val) {
+    const s = String(val || 'todos').toLowerCase().trim();
+    if (s === 'pendentes' || s === 'pendente') return 'pendente';
+    if (s === 'comprados' || s === 'comprado') return 'comprado';
+    return 'todos';
+  }
+
+  function normalizeSearchText(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
+  const uiFilterState = {
+    searchTerm: '',
+    filterStatus: 'todos',
+    lastProjectId: undefined,
+  };
+
   // aceita "1.234,56", "1234,56" ou "1234.56"
   function parseNumBR(v) {
     if (v === null || v === undefined || v === '') return null;
@@ -457,51 +696,113 @@
   const fmtNum = (v) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
   function renderComprasView(host, ctx, callbacks) {
-    const categorias = ctx.categorias;
+    if (!host) return;
+    const safeCtx = ctx || {};
+    const cbs = callbacks || {};
+    const categorias = Array.isArray(safeCtx.categorias) ? safeCtx.categorias : [];
+
+    if (!categorias.length) {
+      host.innerHTML = `
+        <div class="section-grid">
+          <div class="card span-2">
+            <div class="card-header">
+              <h2>🛒 Compras — lista de materiais do projeto</h2>
+              ${safeCtx.dbLabel ? `<div class="budget-actions"><span class="tag">${esc(safeCtx.dbLabel)}</span></div>` : ''}
+            </div>
+            <div class="empty-projects cmp-empty-state" style="margin:14px 0;">
+              <div style="font-size:28px;margin-bottom:8px;" aria-hidden="true">🛒</div>
+              <p class="cmp-nome" style="font-size:14px;margin:0;line-height:1.6;">Nenhum material na lista de compras deste projeto ainda. Desenhe elementos na Planta 2D para gerar automaticamente os materiais para compra.</p>
+            </div>
+          </div>
+        </div>`;
+      return;
+    }
+
+    if (safeCtx.projectId !== undefined && safeCtx.projectId !== uiFilterState.lastProjectId) {
+      uiFilterState.lastProjectId = safeCtx.projectId;
+      if (safeCtx.searchTerm === undefined) uiFilterState.searchTerm = '';
+      if (safeCtx.filterStatus === undefined) uiFilterState.filterStatus = 'todos';
+    }
+    if (safeCtx.searchTerm !== undefined) {
+      uiFilterState.searchTerm = String(safeCtx.searchTerm || '');
+    }
+    if (safeCtx.filterStatus !== undefined) {
+      uiFilterState.filterStatus = normalizeFilterStatus(safeCtx.filterStatus);
+    }
+
+    const activeSearch = uiFilterState.searchTerm;
+    const activeFilter = uiFilterState.filterStatus;
+
     const totais = categorias.reduce((a, c) => ({
       previsto: a.previsto + c.previsto,
       gasto: a.gasto + c.gasto,
       comprados: a.comprados + c.comprados,
       pendentes: a.pendentes + c.pendentes,
     }), { previsto: 0, gasto: 0, comprados: 0, pendentes: 0 });
+    const totalItens = totais.comprados + totais.pendentes;
     const pct = totais.previsto > 0 ? (totais.gasto / totais.previsto) * 100 : 0;
 
     const resumoRows = categorias.map((c) => `
       <tr>
-        <td>${c.cat.icone} ${c.cat.nome}</td>
+        <td>${esc(c.cat.icone)} ${esc(c.cat.nome)}</td>
         <td class="nowrap">${c.comprados}/${c.itens.length}</td>
         <td class="nowrap">${fmtBRL(c.previsto)}</td>
         <td class="nowrap"><strong>${fmtBRL(c.gasto)}</strong></td>
         <td class="nowrap">${fmtBRL(c.previsto - c.gasto)}</td>
       </tr>`).join('');
 
+    const isSafeUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
+
     const blocoCategoria = (c) => {
-      const rows = c.itens.map((it) => `
-        <tr data-item="${it.id}" class="${it.status === 'comprado' ? 'cmp-ok' : ''}">
-          <td><input type="checkbox" class="cmp-check" data-id="${it.id}" ${it.status === 'comprado' ? 'checked' : ''} /></td>
+      const rows = c.itens.map((it) => {
+        const safeId = esc(it.id);
+        const searchBlob = normalizeSearchText([c.cat.nome, it.nome, it.spec, it.obs, it.obsSalvo, it.supplier || ''].join(' '));
+        const specText = [esc(it.spec || ''), it.obs ? esc(it.obs) : ''].filter(Boolean).join(' · ');
+        const reqInfo = it.requiredQty !== undefined
+          ? `<div class="cmp-req-meta">Nec.: ${esc(fmtQty(it.requiredQty))} ${esc(it.requiredUnit || '')} · Emb.: ${esc(it.commercialPack || it.un)}</div>`
+          : '';
+        const srcMeta = it.priceSource
+          ? `<div class="cmp-source-meta">${esc(it.priceSource)}${it.consultedAt ? ` · ${esc(it.consultedAt)}` : ''}</div>`
+          : '';
+        const supBadge = it.supplier
+          ? `<div class="cmp-sup-ok">${esc(it.supplier)}${isSafeUrl(it.supplierUrl) ? ` · <a href="${esc(it.supplierUrl)}" target="_blank" rel="noopener noreferrer">Link</a>` : ''}</div>`
+          : '<div class="cmp-sup-pending">Pendente de cotação/fornecedor</div>';
+        return `
+        <tr data-item="${safeId}" data-status="${esc(it.status)}" data-search="${esc(searchBlob)}" class="${it.status === 'comprado' ? 'cmp-ok' : ''}">
+          <td><input type="checkbox" class="cmp-check" data-id="${safeId}" ${it.status === 'comprado' ? 'checked' : ''} /></td>
           <td>
-            <div class="cmp-nome">${it.nome}</div>
-            <div class="cmp-spec">${it.spec || ''}${it.obs ? ' · ' + it.obs : ''}</div>
+            <div class="cmp-nome">${esc(it.nome)}</div>
+            <div class="cmp-spec">${specText}</div>
+            ${reqInfo}
+            ${srcMeta}
           </td>
-          <td class="nowrap">${it.un}</td>
-          <td class="nowrap"><input class="cmp-qtd" type="text" inputmode="decimal" data-id="${it.id}" value="${fmtQty(it.qty)}" /></td>
-          <td class="nowrap"><input class="cmp-preco" type="text" inputmode="decimal" data-id="${it.id}" value="${fmtNumBR(it.preco)}" /></td>
+          <td class="nowrap">${esc(it.un)}</td>
+          <td class="nowrap"><input class="cmp-qtd" type="text" inputmode="decimal" data-id="${safeId}" value="${esc(fmtQty(it.qty))}" style="width:76px;" /></td>
+          <td class="nowrap"><input class="cmp-preco" type="text" inputmode="decimal" data-id="${safeId}" value="${esc(fmtNumBR(it.preco))}" /></td>
           <td class="nowrap">${fmtBRL(it.custo)}</td>
           <td>
-            <select class="cmp-status" data-id="${it.id}">
+            <select class="cmp-status" data-id="${safeId}">
               <option value="pendente" ${it.status === 'pendente' ? 'selected' : ''}>Pendente</option>
               <option value="parcial" ${it.status === 'parcial' ? 'selected' : ''}>Parcial</option>
               <option value="comprado" ${it.status === 'comprado' ? 'selected' : ''}>Comprado</option>
             </select>
           </td>
-          <td class="nowrap"><input class="cmp-pago" type="text" inputmode="decimal" placeholder="0,00" data-id="${it.id}" value="${it.pago === null || it.pago === undefined ? '' : fmtNumBR(it.pago)}" /></td>
-          <td class="nowrap"><input class="cmp-obs" type="text" placeholder="fornecedor / nº NF" data-id="${it.id}" value="${it.obsSalvo || ''}" /></td>
-        </tr>`).join('');
+          <td class="nowrap"><input class="cmp-pago" type="text" inputmode="decimal" placeholder="0,00" data-id="${safeId}" value="${it.pago === null || it.pago === undefined ? '' : esc(fmtNumBR(it.pago))}" /></td>
+          <td>
+            ${it.requiredQty !== undefined ? supBadge : ''}
+            <div style="display:flex;flex-direction:column;gap:4px;">
+              <input class="cmp-fornecedor" type="text" placeholder="Fornecedor" data-id="${safeId}" value="${esc(it.supplier || '')}" style="min-width:120px;" />
+              <input class="cmp-link" type="url" placeholder="Link real (https://...)" data-id="${safeId}" value="${esc(it.supplierUrl || '')}" style="min-width:120px;" />
+              <input class="cmp-obs" type="text" placeholder="Obs / Nº NF" data-id="${safeId}" value="${esc(it.obsSalvo || '')}" style="min-width:120px;" />
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
 
       return `
         <div class="card cmp-card">
           <div class="card-header">
-            <h2>${c.cat.icone} ${c.cat.nome}</h2>
+            <h2>${esc(c.cat.icone)} ${esc(c.cat.nome)}</h2>
             <div class="budget-actions">
               <span class="tag">${c.comprados}/${c.itens.length} comprados</span>
               <span class="tag">previsto ${fmtBRL(c.previsto)}</span>
@@ -511,7 +812,7 @@
           <div class="table-wrap">
             <table class="cmp-table">
               <thead>
-                <tr><th>✓</th><th>Item / especificação</th><th>Un</th><th>Qtd</th><th>R$ un</th><th>Custo</th><th>Status</th><th>Valor pago</th><th>Obs</th></tr>
+                <tr><th>✓</th><th>Item / especificação / necessidade</th><th>Embalagem</th><th>Emb. Qtd</th><th>R$ un</th><th>Subtotal</th><th>Status</th><th>Valor pago</th><th>Fornecedor / Link / Obs</th></tr>
               </thead>
               <tbody>${rows}</tbody>
             </table>
@@ -525,7 +826,7 @@
           <div class="card-header">
             <h2>🛒 Compras — checklist por tópico (banco de dados local)</h2>
             <div class="budget-actions">
-              <span class="tag">${ctx.dbLabel}</span>
+              ${safeCtx.dbLabel ? `<span class="tag">${esc(safeCtx.dbLabel)}</span>` : ''}
               <button id="cmpExportCsv" class="tool-btn">Exportar .CSV</button>
               <button id="cmpExportJson" class="mini-btn">Backup .JSON</button>
               <button id="cmpImportJson" class="mini-btn">Restaurar backup</button>
@@ -537,10 +838,25 @@
               <div class="cmp-kpi"><span>Previsto</span><strong>${fmtBRL(totais.previsto)}</strong></div>
               <div class="cmp-kpi"><span>Já comprado</span><strong class="ok">${fmtBRL(totais.gasto)}</strong></div>
               <div class="cmp-kpi"><span>A comprar</span><strong class="warn">${fmtBRL(totais.previsto - totais.gasto)}</strong></div>
-              <div class="cmp-kpi"><span>Itens concluídos</span><strong>${totais.comprados} de ${totais.comprados + totais.pendentes}</strong></div>
+              <div class="cmp-kpi"><span>Itens concluídos</span><strong>${totais.comprados} de ${totalItens}</strong></div>
             </div>
             <div class="cmp-progress"><div class="cmp-progress-bar" style="width:${Math.min(100, pct).toFixed(1)}%"></div><span>${pct.toFixed(0)}% do previsto já foi comprado</span></div>
             <p class="cmp-nota">Previsto = soma dos itens desta lista de compras (material + serviço de compra). O Orçamento (R$) usa composições com mão de obra embutida, então os dois totais não são iguais por construção — use esta lista para comprar e o Orçamento para a obra.</p>
+          </div>
+          <div class="cmp-toolbar" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 12px;">
+            <input
+              id="cmpSearchInput"
+              class="cmp-search-input"
+              type="search"
+              placeholder="Buscar item, especificação ou observação..."
+              value="${esc(activeSearch)}"
+              style="flex:1 1 240px;min-width:180px;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);color:var(--text);"
+            />
+            <div class="cmp-filter-group" role="group" aria-label="Filtrar compras por status" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="mini-btn cmp-filter-btn ${activeFilter === 'todos' ? 'accent active' : ''}" data-filter="todos">Todos (${totalItens})</button>
+              <button type="button" class="mini-btn cmp-filter-btn ${activeFilter === 'pendente' ? 'accent active' : ''}" data-filter="pendente">Pendentes (${totais.pendentes})</button>
+              <button type="button" class="mini-btn cmp-filter-btn ${activeFilter === 'comprado' ? 'accent active' : ''}" data-filter="comprado">Comprados (${totais.comprados})</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table class="cmp-table">
@@ -550,43 +866,136 @@
           </div>
         </div>
         ${categorias.map(blocoCategoria).join('')}
+        <div id="cmpFilterEmpty" class="card span-2" style="display:none;text-align:center;padding:24px;">
+          <p class="cmp-nota" style="margin:0;">Nenhum item corresponde à busca ou ao filtro selecionado.</p>
+        </div>
       </div>`;
 
+    const applyFilters = () => {
+      const q = normalizeSearchText(uiFilterState.searchTerm).trim();
+      const st = uiFilterState.filterStatus;
+      let visibleCards = 0;
+
+      host.querySelectorAll('.cmp-card').forEach((card) => {
+        let visibleRows = 0;
+        card.querySelectorAll('tbody tr[data-item]').forEach((tr) => {
+          const rowStatus = tr.getAttribute('data-status') || 'pendente';
+          const rowSearch = tr.getAttribute('data-search') || '';
+          const matchStatus =
+            st === 'todos' ||
+            (st === 'comprado' && rowStatus === 'comprado') ||
+            (st === 'pendente' && rowStatus !== 'comprado');
+          const matchSearch = !q || rowSearch.indexOf(q) >= 0;
+          const show = matchStatus && matchSearch;
+          tr.style.display = show ? '' : 'none';
+          if (show) visibleRows += 1;
+        });
+        card.style.display = visibleRows > 0 ? '' : 'none';
+        if (visibleRows > 0) visibleCards += 1;
+      });
+
+      const emptyNotice = host.querySelector('#cmpFilterEmpty');
+      if (emptyNotice) {
+        emptyNotice.style.display = visibleCards === 0 ? '' : 'none';
+      }
+    };
+
     // ---- eventos ----
+    const searchInp = host.querySelector('#cmpSearchInput');
+    if (searchInp) {
+      searchInp.addEventListener('input', () => {
+        uiFilterState.searchTerm = searchInp.value;
+        applyFilters();
+        if (typeof cbs.onFilterChange === 'function') {
+          cbs.onFilterChange({ searchTerm: uiFilterState.searchTerm, filterStatus: uiFilterState.filterStatus });
+        }
+      });
+    }
+    host.querySelectorAll('.cmp-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiFilterState.filterStatus = normalizeFilterStatus(btn.getAttribute('data-filter'));
+        host.querySelectorAll('.cmp-filter-btn').forEach((b) => {
+          const isAct = b.getAttribute('data-filter') === uiFilterState.filterStatus;
+          b.classList.toggle('accent', isAct);
+          b.classList.toggle('active', isAct);
+        });
+        applyFilters();
+        if (typeof cbs.onFilterChange === 'function') {
+          cbs.onFilterChange({ searchTerm: uiFilterState.searchTerm, filterStatus: uiFilterState.filterStatus });
+        }
+      });
+    });
+
     host.querySelectorAll('.cmp-check').forEach((cb) => {
       cb.addEventListener('change', () => {
         const id = cb.getAttribute('data-id');
-        callbacks.onStatus(id, cb.checked ? 'comprado' : 'pendente', cb.checked ? new Date().toISOString().slice(0, 10) : '');
+        if (typeof cbs.onStatus === 'function') {
+          cbs.onStatus(id, cb.checked ? 'comprado' : 'pendente', cb.checked ? new Date().toISOString().slice(0, 10) : '');
+        }
       });
     });
     host.querySelectorAll('.cmp-status').forEach((sel) => {
-      sel.addEventListener('change', () => callbacks.onStatus(sel.getAttribute('data-id'), sel.value, new Date().toISOString().slice(0, 10)));
+      sel.addEventListener('change', () => {
+        if (typeof cbs.onStatus === 'function') {
+          cbs.onStatus(sel.getAttribute('data-id'), sel.value, new Date().toISOString().slice(0, 10));
+        }
+      });
     });
-    host.querySelectorAll('.cmp-qty, .cmp-preco, .cmp-pago').forEach((inp) => {
+    host.querySelectorAll('.cmp-qtd, .cmp-preco, .cmp-pago').forEach((inp) => {
       inp.addEventListener('change', () => {
+        if (typeof cbs.onField !== 'function') return;
         const id = inp.getAttribute('data-id');
         const v = parseNumBR(inp.value);
-        if (inp.classList.contains('cmp-qty')) callbacks.onField(id, { qtd: v });
-        else if (inp.classList.contains('cmp-preco')) callbacks.onField(id, { preco: v });
-        else callbacks.onField(id, { pago: v });
+        if (inp.classList.contains('cmp-qtd')) cbs.onField(id, { qtd: v });
+        else if (inp.classList.contains('cmp-preco')) cbs.onField(id, { preco: v });
+        else cbs.onField(id, { pago: v });
+      });
+    });
+    host.querySelectorAll('.cmp-fornecedor').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        if (typeof cbs.onField === 'function') {
+          cbs.onField(inp.getAttribute('data-id'), {
+            fornecedor: inp.value.trim(),
+            consultedAt: inp.value.trim() ? new Date().toISOString().slice(0, 10) : '',
+          });
+        }
+      });
+    });
+    host.querySelectorAll('.cmp-link').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        if (typeof cbs.onField === 'function') {
+          const val = inp.value.trim();
+          const safe = !val || /^https?:\/\//i.test(val) ? val : '';
+          cbs.onField(inp.getAttribute('data-id'), {
+            link: safe,
+            consultedAt: safe ? new Date().toISOString().slice(0, 10) : '',
+          });
+        }
       });
     });
     host.querySelectorAll('.cmp-obs').forEach((inp) => {
-      inp.addEventListener('change', () => callbacks.onField(inp.getAttribute('data-id'), { nota: inp.value }));
+      inp.addEventListener('change', () => {
+        if (typeof cbs.onField === 'function') {
+          cbs.onField(inp.getAttribute('data-id'), { nota: inp.value });
+        }
+      });
     });
     const btnCsv = host.querySelector('#cmpExportCsv');
-    if (btnCsv) btnCsv.addEventListener('click', callbacks.onExportCsv);
+    if (btnCsv && typeof cbs.onExportCsv === 'function') btnCsv.addEventListener('click', cbs.onExportCsv);
     const btnJson = host.querySelector('#cmpExportJson');
-    if (btnJson) btnJson.addEventListener('click', callbacks.onExportJson);
+    if (btnJson && typeof cbs.onExportJson === 'function') btnJson.addEventListener('click', cbs.onExportJson);
     const btnImp = host.querySelector('#cmpImportJson');
-    if (btnImp) btnImp.addEventListener('click', callbacks.onImportJson);
+    if (btnImp && typeof cbs.onImportJson === 'function') btnImp.addEventListener('click', cbs.onImportJson);
     const btnReset = host.querySelector('#cmpReset');
-    if (btnReset) btnReset.addEventListener('click', callbacks.onReset);
+    if (btnReset && typeof cbs.onReset === 'function') btnReset.addEventListener('click', cbs.onReset);
+
+    applyFilters();
   }
 
   function comprasToCsv(categorias) {
+    const list = Array.isArray(categorias) ? categorias : [];
     const linhas = ['TOPICO;ITEM;ESPECIFICACAO_MARCA;UNIDADE;QUANTIDADE;PRECO_UNITARIO;CUSTO;STATUS;VALOR_PAGO;OBS'];
-    for (const c of categorias) {
+    for (const c of list) {
       for (const it of c.itens) {
         linhas.push([
           '"' + c.cat.nome.replace(/"/g, '""') + '"',
@@ -602,15 +1011,17 @@
         ].join(';'));
       }
     }
-    const total = categorias.reduce((a, c) => a + c.previsto, 0);
-    const gasto = categorias.reduce((a, c) => a + c.gasto, 0);
+    const total = list.reduce((a, c) => a + c.previsto, 0);
+    const gasto = list.reduce((a, c) => a + c.gasto, 0);
     linhas.push(['TOTAL', '""', '""', '', '', '', total.toFixed(2).replace('.', ','), '', gasto.toFixed(2).replace('.', ','), '""'].join(';'));
     return linhas.join('\n');
   }
 
   const api = {
     CATEGORIAS,
+    CATEGORIAS_PROJETO,
     catalogoBase,
+    buildProjectComprasCatalog,
     resumoPorCategoria,
     renderComprasView,
     comprasToCsv,
@@ -618,6 +1029,7 @@
     fmtBRL,
     parseNumBR,
     fmtNumBR,
+    esc,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

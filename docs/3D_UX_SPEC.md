@@ -52,9 +52,10 @@ Substituir os 18 botões soltos por **4 grupos compactos** em uma barra superior
 - **Fase 8A (`renderer3d.js` puro — CONCLUÍDA):**
   - Implementados `setActive(visible)` (pausa/retomada de `_animate()`), `getSceneBounds()`, `frameBounds()`, `frameProject()`, `frameEntity(entityId)`, 7 câmeras padrão (`setStandardCamera`), `setNavMode('orbit' | 'pan')`, limites dinâmicos na 1ª pessoa em `free_cad` e descarte seguro de materiais/texturas não-compartilhadas (`_disposeObjectResources`).
   - **Evidência WebGL (Chromium `158.0.8127.88`, 15 rebuilds):** `free_cad` estável em `geometries: 5, textures: 6`; `v14` estável em `geometries: 1271, textures: 18` (`0` vazamentos, `0` erros de console).
-- **Fase 8B (UI `#view3d` — AGUARDANDO Shell Global):**
-  - Substituir `.floating-controls.top-left` pelos 4 grupos compactos com SVGs, tooltips e popovers exclusivos (apenas 1 painel de apresentação aberto por vez).
-  - Adaptar visibilidade de controles exclusivos v14 quando `projectMode === 'free_cad'`.
+- **Fase 8B (UI `#view3d` — CONCLUÍDA):**
+  - Substituídos os 18 botões soltos por `.toolbar-3d` em 4 grupos (`Câmeras`, `Navegação`, `Modos`, `Apresentação`) com SVGs grafite GarCAD e popovers exclusivos (`.pop-3d`, apenas 1 aberto por vez).
+  - Controles exclusivos da v14 ocultados automaticamente em `free_cad` (`.v14-only-3d`).
+  - `switchView(view)` conectado a `r3d.setActive(view === '3d')` e `r3d.frameProject()` automático ao entrar em 3D no modo `free_cad`.
 
 ---
 

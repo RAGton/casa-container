@@ -68,7 +68,8 @@ function mulberry32(seed) {
 }
 
 // Chapa de aco pintado com ondulacao trapezoidal real de container 40 HC
-function paintContainerSurface(ctx, size, rgb) {
+function paintContainerSurface(ctx, size, rgb, options) {
+  const showV14Label = !options || options.showV14Label !== false;
   const rnd = mulberry32(20260905);
   ctx.clearRect(0, 0, size, size);
   ctx.fillStyle = rgbCss(rgb);
@@ -132,15 +133,17 @@ function paintContainerSurface(ctx, size, rgb) {
   ctx.fillStyle = gd;
   ctx.fillRect(0, size - 190, size, 190);
 
-  ctx.save();
-  ctx.globalAlpha = 0.42;
-  ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.4));
-  ctx.font = 'bold 26px monospace';
-  ctx.fillText("40' HC", 22, 74);
-  ctx.globalAlpha = 0.26;
-  ctx.font = '15px monospace';
-  ctx.fillText('CASA CONTAINER - PONTES E LACERDA', 22, 96);
-  ctx.restore();
+  if (showV14Label) {
+    ctx.save();
+    ctx.globalAlpha = 0.42;
+    ctx.fillStyle = rgbCss(mixRgb(rgb, RGB_BLACK, 0.4));
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText("40' HC", 22, 74);
+    ctx.globalAlpha = 0.26;
+    ctx.font = '15px monospace';
+    ctx.fillText('CASA CONTAINER - PONTES E LACERDA', 22, 96);
+    ctx.restore();
+  }
 
   for (let i = 0; i < 2600; i++) {
     const x = Math.round(rnd() * size);
@@ -209,6 +212,8 @@ export class Renderer3D {
   constructor(canvas, callbacks) {
     this.canvas = canvas;
     this.cb = callbacks || {};
+    this.callbacks = this.cb;
+    this.state = null;
     this.layout = null;
     this.footings = null;
     this.furniture = [];
@@ -216,6 +221,7 @@ export class Renderer3D {
     this.constructionStage = 10;
     this.nightMode = false;
     this.cutaway = false;
+    this.structureOnly = false;
     this.plumbingOnly = false;
     this.electricalOnly = false;
     this.showOutlets3D = true;
@@ -225,6 +231,7 @@ export class Renderer3D {
     this.pickables = [];
     this.raycaster = new THREE.Raycaster();
     this.pointerNDC = new THREE.Vector2();
+    this._ptrDownPos = null;
     this.fpKeys = {};
     this.fpYaw = 0;
     this.fpPitch = -0.04;
@@ -312,6 +319,7 @@ export class Renderer3D {
     this.sunLight.target.position.set(0, 0, -2);
 
     this.rootGroup = new THREE.Group();
+    this.houseGroup = this.rootGroup;
     this.scene.add(this.rootGroup);
     this.nightLightsGroup = new THREE.Group();
     this.scene.add(this.nightLightsGroup);
@@ -380,7 +388,12 @@ export class Renderer3D {
       paintContainerSurface(this._contCtx.ctx, this._contCtx.canvas.width, hexToRgb(p.container));
       this._contTex.needsUpdate = true;
     }
+    if (this._contCleanCtx && this._contCleanTex) {
+      paintContainerSurface(this._contCleanCtx.ctx, this._contCleanCtx.canvas.width, hexToRgb(p.container), { showV14Label: false });
+      this._contCleanTex.needsUpdate = true;
+    }
     if (m.container) m.container.color.set(p.container);
+    if (m.containerClean) m.containerClean.color.set(p.container);
     if (m.roofMetal) m.roofMetal.color.set(p.telhado);
     if (m.roofRib) m.roofRib.color.set(p.telhado);
     if (m.steelDark) m.steelDark.color.set(p.estrutura);
@@ -396,9 +409,11 @@ export class Renderer3D {
     // 1. Aço Corrugado Realista 40' HC (cor dinâmica + bump + roughness)
     const contSize = 1024;
     this._contCtx = makeCanvasCtx(contSize);
+    this._contCleanCtx = makeCanvasCtx(contSize);
     this._contBumpCtx = makeCanvasCtx(contSize);
     this._contRoughCtx = makeCanvasCtx(contSize);
     paintContainerSurface(this._contCtx.ctx, contSize, hexToRgb(this.palette.container));
+    paintContainerSurface(this._contCleanCtx.ctx, contSize, hexToRgb(this.palette.container), { showV14Label: false });
     paintContainerBump(this._contBumpCtx.ctx, contSize);
     paintContainerRough(this._contRoughCtx.ctx, contSize);
     const corrColor = new THREE.CanvasTexture(this._contCtx.canvas);
@@ -406,6 +421,11 @@ export class Renderer3D {
     corrColor.wrapT = THREE.RepeatWrapping;
     corrColor.colorSpace = THREE.SRGBColorSpace;
     corrColor.anisotropy = 8;
+    const corrCleanColor = new THREE.CanvasTexture(this._contCleanCtx.canvas);
+    corrCleanColor.wrapS = THREE.RepeatWrapping;
+    corrCleanColor.wrapT = THREE.RepeatWrapping;
+    corrCleanColor.colorSpace = THREE.SRGBColorSpace;
+    corrCleanColor.anisotropy = 8;
     const corrBump = new THREE.CanvasTexture(this._contBumpCtx.canvas);
     corrBump.wrapS = THREE.RepeatWrapping;
     corrBump.wrapT = THREE.RepeatWrapping;
@@ -414,11 +434,20 @@ export class Renderer3D {
     corrRough.wrapS = THREE.RepeatWrapping;
     corrRough.wrapT = THREE.RepeatWrapping;
     this._contTex = corrColor;
+    this._contCleanTex = corrCleanColor;
     this._contSize = contSize;
 
     this.mats = {
       container: new THREE.MeshStandardMaterial({
         map: corrColor,
+        bumpMap: corrBump,
+        bumpScale: 0.035,
+        roughnessMap: corrRough,
+        metalness: 0.42,
+        roughness: 1.0,
+      }),
+      containerClean: new THREE.MeshStandardMaterial({
+        map: corrCleanColor,
         bumpMap: corrBump,
         bumpScale: 0.035,
         roughnessMap: corrRough,
@@ -749,10 +778,51 @@ export class Renderer3D {
         this.fpLastX = e.clientX;
         this.fpLastY = e.clientY;
         this.canvas.style.cursor = 'grabbing';
+      } else if (e.button === 0) {
+        this._ptrDownPos = { x: e.clientX, y: e.clientY };
       }
     });
 
+    this.canvas.addEventListener('pointerup', (e) => {
+      const down = this._ptrDownPos;
+      this._ptrDownPos = null;
+      if (!down || this.firstPerson || e.button !== 0) return;
+      const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      if (dist > 5) return;
+      const isFreeCad = (this.state && this.state.projectMode === 'free_cad')
+        || (this.archModel && this.archModel.metadata && this.archModel.metadata.projectMode === 'free_cad');
+      if (!isFreeCad) return;
+      const cb = this.callbacks || this.cb;
+      if (!cb || typeof cb.onSelectEntity !== 'function') return;
+      const targetGroup = this.houseGroup || this.rootGroup;
+      if (!targetGroup) return;
+
+      const rect = this.canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const hits = this.raycaster.intersectObjects(targetGroup.children, true);
+      let foundType = null;
+      let foundId = null;
+      for (const hit of hits) {
+        if (!hit.object || hit.object.userData?.isGuide || !hit.object.isMesh) continue;
+        let curr = hit.object;
+        while (curr && curr !== targetGroup) {
+          if (curr.userData && curr.userData.entityType && curr.userData.entityId) {
+            foundType = curr.userData.entityType;
+            foundId = curr.userData.entityId;
+            break;
+          }
+          curr = curr.parent;
+        }
+        break;
+      }
+      cb.onSelectEntity(foundType, foundId);
+    });
+
     window.addEventListener('pointerup', () => {
+      this._ptrDownPos = null;
       if (this.fpDragging) {
         this.fpDragging = false;
         this.canvas.style.cursor = this.firstPerson ? 'crosshair' : 'grab';
@@ -845,6 +915,7 @@ export class Renderer3D {
   getSceneBounds(includeGuides = false) {
     const box = new THREE.Box3();
     if (!this.rootGroup) return box.set(new THREE.Vector3(-5, 0, -5), new THREE.Vector3(5, 3, 5));
+    this.rootGroup.updateMatrixWorld(true);
     let hasArch = false;
     this.rootGroup.traverse((o) => {
       if (o.isMesh && !o.userData?.isGuide) {
@@ -871,6 +942,9 @@ export class Renderer3D {
     const radius = Math.max(2.0, size.length() * 0.5);
     const fovRad = THREE.MathUtils.degToRad(this.camera.fov || 48);
     const dist = (radius / Math.sin(fovRad / 2)) * 1.12;
+    if (dist > this.controls.maxDistance) {
+      this.controls.maxDistance = Math.max(72, Math.ceil(dist * 1.4));
+    }
     const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
     if (dir.lengthSq() < 1e-4) dir.set(-0.7, 0.55, 0.7);
     dir.normalize();
@@ -885,6 +959,7 @@ export class Renderer3D {
 
   frameEntity(entityId) {
     if (this.fallback2D || !this.rootGroup || !entityId) return false;
+    this.rootGroup.updateMatrixWorld(true);
     const box = new THREE.Box3();
     let found = false;
     this.rootGroup.traverse((o) => {
@@ -1048,6 +1123,7 @@ export class Renderer3D {
 
   setState(state) {
     if (this.fallback2D) return;
+    this.state = state;
     this.layout = state.layout;
     this.archModel = state.archModel || null;
     this.footings = state.footings;
@@ -1057,9 +1133,16 @@ export class Renderer3D {
     const prevNight = this.nightMode;
     this.nightMode = Boolean(state.nightMode);
     if (typeof state.cutaway === 'boolean') this.cutaway = state.cutaway;
+    const nextStruct = Boolean(state.structureOnly);
+    let needRebuild = true;
+    if (nextStruct !== this.structureOnly) {
+      this.structureOnly = nextStruct;
+      needRebuild = true;
+    }
     if (typeof state.plumbingOnly === 'boolean') this.plumbingOnly = state.plumbingOnly;
     if (typeof state.electricalOnly === 'boolean') this.electricalOnly = state.electricalOnly;
     if (typeof state.showOutlets3D === 'boolean') this.showOutlets3D = state.showOutlets3D;
+    if (state.xrayAssemblyWallId !== undefined) this.xrayAssemblyWallId = state.xrayAssemblyWallId || null;
 
     if (prevNight !== this.nightMode) {
       this._updateSky(this.nightMode);
@@ -1069,8 +1152,15 @@ export class Renderer3D {
     }
     this.setSolar(typeof state.solarHour === 'number' ? state.solarHour : this.solarHour, typeof state.northDeg === 'number' ? state.northDeg : this.northDeg);
 
-    this._rebuildScene();
+    if (needRebuild) this._rebuildScene();
     this._resize();
+  }
+
+  setXrayAssemblyWall(wallId) {
+    const next = wallId || null;
+    if (this.xrayAssemblyWallId === next) return;
+    this.xrayAssemblyWallId = next;
+    this._rebuildScene();
   }
 
   // Converte coordenada do lote (x: 0..10, y: 0..50, elevação h) -> Three.js (X, Y up, Z)
@@ -1276,22 +1366,238 @@ export class Renderer3D {
     }
   }
 
+  _getPbrMat(materialId, surfaceSizeM, fallbackMat) {
+    if (!this.pbrRegistry && typeof window !== 'undefined' && window.CasaPBRMaterialRegistry) {
+      this.pbrRegistry = new window.CasaPBRMaterialRegistry.PBRMaterialRegistry({ THREE, maxTextureSize: 512 });
+    }
+    if (!this.pbrRegistry || !this.pbrRegistry.has(materialId)) return fallbackMat;
+    const mat = this.pbrRegistry.getMaterial(materialId, { mode: 'interactive', surfaceSizeM });
+    mat.userData.shared = true;
+    for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+      if (mat[k]) {
+        mat[k].userData = mat[k].userData || {};
+        mat[k].userData.shared = true;
+      }
+    }
+    return mat;
+  }
+
+  _buildGenericSite3D(g, site) {
+    const lot = site && site.lot;
+    if (!lot) return;
+    const W = lot.width;
+    const L = lot.length;
+    const cx = W / 2;
+    const cz = L / 2;
+    const toSite = (sx, sy, h) => [sx - cx, h, sy - cz];
+
+    // 1. Superfície do lote com material PBR
+    const lotMat = this._getPbrMat(lot.materialId || 'grama', { width: W, height: L }, this.mats.grass || this.mats.concrete);
+    const groundMesh = new THREE.Mesh(new THREE.BoxGeometry(W, 0.14, L), lotMat);
+    groundMesh.position.set(0, -0.07, 0);
+    groundMesh.receiveShadow = true;
+    groundMesh.userData.sitePart = 'lot_surface';
+    this._registerPick(groundMesh, 'Terreno', `Lote ${W.toFixed(2)} × ${L.toFixed(2)} m`, `${(W * L).toFixed(2)} m²`);
+    g.add(groundMesh);
+
+    // Contorno dos limites do lote
+    const borderGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(W, 0.02, L));
+    const borderMat = new THREE.LineBasicMaterial({ color: 0x38bdf8 });
+    const borderLines = new THREE.LineSegments(borderGeo, borderMat);
+    borderLines.position.set(0, 0.015, 0);
+    borderLines.userData.isGuide = true;
+    g.add(borderLines);
+
+    // 2. Muros de divisa (respeitando abertura para rua conforme streetOrientation)
+    const wallH = this.cutaway ? Math.min(lot.wallHeight || 2.2, 1.4) : (lot.wallHeight || 2.2);
+    const wallT = lot.wallThickness || 0.18;
+    const wallMat = this._getPbrMat(lot.wallMaterialId === 'reboco' ? 'concreto-pintado' : (lot.wallMaterialId || 'concreto-pintado'), { width: 4, height: wallH }, this.mats.masonryWall || this.mats.masonry);
+    const orient = lot.streetOrientation || 'south';
+
+    const addSiteWall = (w, d, sx, sy) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, wallH, d), wallMat);
+      const p = toSite(sx, sy, wallH / 2);
+      mesh.position.set(p[0], p[1], p[2]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.userData.sitePart = 'lot_wall';
+      g.add(mesh);
+    };
+
+    if (orient !== 'north') addSiteWall(W, wallT, cx, wallT / 2);
+    if (orient !== 'south') addSiteWall(W, wallT, cx, L - wallT / 2);
+    if (orient !== 'west') addSiteWall(wallT, L, wallT / 2, cz);
+    if (orient !== 'east') addSiteWall(wallT, L, W - wallT / 2, cz);
+
+    // Mureta baixa / guia frontal na testada da rua
+    const curbH = 0.25;
+    const curbMat = this._getPbrMat('concreto-aparente', { width: 2, height: 1 }, this.mats.concrete);
+    const addCurb = (w, d, sx, sy) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, curbH, d), curbMat);
+      const p = toSite(sx, sy, curbH / 2);
+      mesh.position.set(p[0], p[1], p[2]);
+      mesh.receiveShadow = true;
+      g.add(mesh);
+    };
+    if (orient === 'south') addCurb(W * 0.35, wallT, W * 0.175, L - wallT / 2);
+    if (orient === 'north') addCurb(W * 0.35, wallT, W * 0.175, wallT / 2);
+    if (orient === 'east') addCurb(wallT, L * 0.35, W - wallT / 2, L * 0.175);
+    if (orient === 'west') addCurb(wallT, L * 0.35, wallT / 2, L * 0.175);
+
+    // 3. Rua conforme streetOrientation (marcada como guia visual de contexto)
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.88, metalness: 0.05 });
+    const sidewalkMat = this._getPbrMat('concreto-pintado', { width: 2, height: 2 }, this.mats.concrete);
+    const roadW = 3.2;
+    const swW = 1.2;
+    const addRoadStrip = (w, d, sx, sy, mat) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), mat);
+      const p = toSite(sx, sy, -0.04);
+      m.position.set(p[0], p[1], p[2]);
+      m.receiveShadow = true;
+      m.userData.isGuide = true;
+      m.userData.sitePart = 'street';
+      g.add(m);
+    };
+    if (orient === 'south') {
+      addRoadStrip(W + 4, swW, cx, L + swW / 2, sidewalkMat);
+      addRoadStrip(W + 4, roadW, cx, L + swW + roadW / 2, roadMat);
+    } else if (orient === 'north') {
+      addRoadStrip(W + 4, swW, cx, -swW / 2, sidewalkMat);
+      addRoadStrip(W + 4, roadW, cx, -swW - roadW / 2, roadMat);
+    } else if (orient === 'east') {
+      addRoadStrip(swW, L + 4, W + swW / 2, cz, sidewalkMat);
+      addRoadStrip(roadW, L + 4, W + swW + roadW / 2, cz, roadMat);
+    } else if (orient === 'west') {
+      addRoadStrip(swW, L + 4, -swW / 2, cz, sidewalkMat);
+      addRoadStrip(roadW, L + 4, -swW - roadW / 2, cz, roadMat);
+    }
+
+    // 4. Elementos externos em Site Space (sem aplicar site.placement!)
+    for (const ext of site.elements || []) {
+      if (ext.type === 'garden' && this.structureOnly) continue;
+      const ew = ext.width || 1;
+      const elen = ext.length || 1;
+      const eh = ext.height || 0.12;
+      const exCenter = (ext.x || 0) + ew / 2;
+      const eyCenter = (ext.y || 0) + elen / 2;
+      const extGrp = new THREE.Group();
+      const pos = toSite(exCenter, eyCenter, 0);
+      extGrp.position.set(pos[0], 0, pos[2]);
+      extGrp.rotation.y = -((ext.rotationDeg || 0) * Math.PI) / 180;
+      extGrp.userData.entityType = 'site_element';
+      extGrp.userData.entityId = ext.id;
+      extGrp.userData.siteElementType = ext.type;
+
+      const mat = this._getPbrMat(ext.materialId || 'concreto-aparente', { width: ew, height: elen }, this.mats.concrete);
+
+      if (ext.type === 'garage') {
+        // Piso + 4 pilares + cobertura metálica
+        const floorM = new THREE.Mesh(new THREE.BoxGeometry(ew, 0.08, elen), this._getPbrMat('concreto-aparente', { width: ew, height: elen }, this.mats.concrete));
+        floorM.position.set(0, 0.04, 0);
+        floorM.receiveShadow = true;
+        extGrp.add(floorM);
+        const roofH = Math.max(2.2, eh);
+        const roofM = new THREE.Mesh(new THREE.BoxGeometry(ew, 0.1, elen), mat);
+        roofM.position.set(0, roofH, 0);
+        roofM.castShadow = true;
+        extGrp.add(roofM);
+        const colMat = this._getPbrMat('aco-escovado', { width: 0.3, height: roofH }, this.mats.darkSteel || this.mats.steelDark);
+        for (const [ox, oz] of [[-ew / 2 + 0.12, -elen / 2 + 0.12], [ew / 2 - 0.12, -elen / 2 + 0.12], [-ew / 2 + 0.12, elen / 2 - 0.12], [ew / 2 - 0.12, elen / 2 - 0.12]]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.1, roofH, 0.1), colMat);
+          col.position.set(ox, roofH / 2, oz);
+          col.castShadow = true;
+          extGrp.add(col);
+        }
+      } else if (ext.type === 'garden') {
+        const bed = new THREE.Mesh(new THREE.BoxGeometry(ew, 0.1, elen), this._getPbrMat('grama', { width: ew, height: elen }, this.mats.grass));
+        bed.position.set(0, 0.05, 0);
+        bed.receiveShadow = true;
+        extGrp.add(bed);
+        // Árvore / arbusto procedural
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 1.4, 8), this._getPbrMat('madeira-natural', { width: 0.4, height: 1.4 }, this.mats.woodWarm));
+        trunk.position.set(0, 0.75, 0);
+        trunk.castShadow = true;
+        extGrp.add(trunk);
+        const crown = new THREE.Mesh(new THREE.SphereGeometry(Math.min(0.95, Math.min(ew, elen) * 0.35), 14, 10), this._getPbrMat('grama', { width: 1.5, height: 1.5 }, this.mats.grass));
+        crown.position.set(0, 1.7, 0);
+        crown.castShadow = true;
+        extGrp.add(crown);
+      } else if (ext.type === 'pool_deck') {
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(ew, 0.1, elen), this._getPbrMat('madeira-natural', { width: ew, height: elen }, this.mats.woodWarm));
+        deck.position.set(0, 0.05, 0);
+        deck.receiveShadow = true;
+        extGrp.add(deck);
+        const water = new THREE.Mesh(new THREE.BoxGeometry(ew * 0.65, 0.04, elen * 0.65), this._getPbrMat('vidro-transparente', { width: ew, height: elen }, this.mats.glass));
+        water.position.set(0, 0.11, 0);
+        extGrp.add(water);
+      } else if (ext.type === 'water_tower') {
+        const th = Math.max(2.5, eh);
+        const towerBase = new THREE.Mesh(new THREE.BoxGeometry(ew * 0.7, th * 0.65, elen * 0.7), this._getPbrMat('metal-pintado', { width: ew, height: th }, this.mats.darkSteel || this.mats.steelDark));
+        towerBase.position.set(0, (th * 0.65) / 2, 0);
+        towerBase.castShadow = true;
+        extGrp.add(towerBase);
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(ew, elen) * 0.42, Math.min(ew, elen) * 0.42, th * 0.35, 16), mat);
+        tank.position.set(0, th * 0.65 + (th * 0.35) / 2, 0);
+        tank.castShadow = true;
+        extGrp.add(tank);
+      } else {
+        const hBox = Math.max(0.06, eh);
+        const box = new THREE.Mesh(new THREE.BoxGeometry(ew, hBox, elen), mat);
+        box.position.set(0, hBox / 2, 0);
+        box.castShadow = hBox > 0.3;
+        box.receiveShadow = true;
+        extGrp.add(box);
+      }
+
+      this._registerPick(extGrp, 'Terreno', ext.label || ext.type, `${ew.toFixed(2)} × ${elen.toFixed(2)} m`);
+      g.add(extGrp);
+    }
+  }
+
   _buildGenericArchScene(g) {
     this.pickables = [];
     const lvl = this.archModel && this.archModel.levels && this.archModel.levels[0];
     if (!lvl || !lvl.entities) return;
 
-    // Grade e eixos de referência (não são entidades arquitetônicas)
-    const grid = new THREE.GridHelper(24, 24, 0x475569, 0x1e293b);
-    grid.position.set(0, 0, 0);
-    grid.userData.isGuide = true;
-    g.add(grid);
-    const axes = new THREE.AxesHelper(1.5);
-    axes.position.set(0, 0.01, 0);
-    axes.userData.isGuide = true;
-    g.add(axes);
+    const site = this.archModel && this.archModel.site;
+    const lot = site && site.lot;
+    const hasSite = Boolean(lot);
 
-    // Pisos dos cômodos
+    if (hasSite) {
+      this._buildGenericSite3D(g, site);
+    }
+
+    // Grupo único da edificação aplicando site.placement UMA única vez (Building Space -> Site Space)
+    const buildingGroup = new THREE.Group();
+    buildingGroup.userData.isBuildingGroup = true;
+    const pl = (site && site.placement) || { x: 0, y: 0, rotationDeg: 0 };
+    if (hasSite) {
+      buildingGroup.position.set((pl.x || 0) - lot.width / 2, 0, (pl.y || 0) - lot.length / 2);
+      buildingGroup.rotation.y = -((pl.rotationDeg || 0) * Math.PI) / 180;
+    } else {
+      buildingGroup.position.set(0, 0, 0);
+    }
+    g.add(buildingGroup);
+
+    // Helper local em Building Space (0,0 é a origem local da edificação; buildingGroup já aplica placement!)
+    const addLocalBox = (w, h, d, lx, ly, bh, mat, cast = true, receive = true) => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(lx, bh + h / 2, ly);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+      buildingGroup.add(mesh);
+      return mesh;
+    };
+
+    // Pisos dos cômodos com diferenciação visual e materiais PBR reais
+    const floorMap = {
+      wood: 'madeira-natural',
+      deck: 'madeira-envernizada',
+      tile: 'porcelanato',
+      steel: 'concreto-aparente',
+      grass: 'grama',
+      pergola: 'grama',
+    };
     for (const r of lvl.entities.rooms || []) {
       if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -1301,12 +1607,29 @@ export class Renderer3D {
       }
       const w = Math.max(0.2, maxX - minX);
       const d = Math.max(0.2, maxY - minY);
-      const slab = this._addBox(g, w, 0.08, d, (minX + maxX) / 2, (minY + maxY) / 2, 0, this.mats.tileFloor || this.mats.concrete, false, true);
+      const rawMat = r.floorMaterialId || 'porcelanato';
+      const mappedId = floorMap[rawMat] || rawMat;
+      const floorMat = rawMat === 'deck' && this.mats.woodDeck
+        ? this.mats.woodDeck
+        : this._getPbrMat(mappedId, { width: w, height: d }, this.mats.tileFloor || this.mats.concrete);
+      const slab = addLocalBox(w, 0.08, d, (minX + maxX) / 2, (minY + maxY) / 2, 0, floorMat, false, true);
+      slab.userData.entityType = 'room';
       slab.userData.entityId = r.id;
       this._registerPick(slab, 'Cômodo', r.name, `${Number(r.floorArea || 0).toFixed(2)} m²`);
+
+      // Pérgola ripada em madeira quando o ambiente for pérgola
+      if (rawMat === 'pergola' && !this.structureOnly && !this.cutaway) {
+        const beamMat = this._getPbrMat('madeira-envernizada', { width: 0.2, height: w }, this.mats.woodWarm);
+        const step = 0.35;
+        for (let py = minY + 0.2; py <= maxY - 0.1; py += step) {
+          const beam = addLocalBox(w, 0.12, 0.06, (minX + maxX) / 2, py, 2.86, beamMat, true, true);
+          beam.userData.entityType = 'room';
+          beam.userData.entityId = r.id;
+        }
+      }
     }
 
-    // Paredes genéricas com vãos de portas e janelas
+    // Paredes genéricas com vãos de portas e janelas e materiais por sistema construtivo
     const openingsByWall = new Map();
     for (const op of lvl.entities.openings || []) {
       if (!openingsByWall.has(op.hostWallId)) openingsByWall.set(op.hostWallId, []);
@@ -1322,9 +1645,9 @@ export class Renderer3D {
       const wallH = this.cutaway ? Math.min(w.height || 2.9, 1.7) : (w.height || 2.9);
       const thick = w.thickness || 0.15;
       const wallGroup = new THREE.Group();
+      wallGroup.userData.entityType = 'wall';
       wallGroup.userData.entityId = w.id;
-      const midP = this._pt(w.start.x, w.start.y, 0.08);
-      wallGroup.position.set(midP[0], midP[1], midP[2]);
+      wallGroup.position.set(w.start.x, 0.08, w.start.y);
       wallGroup.rotation.y = -angle;
 
       const ops = (openingsByWall.get(w.id) || []).slice().sort((a, b) => a.position - b.position);
@@ -1340,34 +1663,214 @@ export class Renderer3D {
       };
 
       let cursor = 0;
-      const wallMat = w.constructionSystemId === 'drywall' ? this.mats.drywallInt : this.mats.masonryWall;
+      let wallMat;
+      if (w.constructionSystemId === 'container') {
+        wallMat = this.mats.containerClean || this.mats.container || this._getPbrMat('metal-pintado', { width: len, height: wallH }, this.mats.steelFrame);
+      } else if (w.constructionSystemId === 'drywall') {
+        wallMat = this.mats.drywallInt || this._getPbrMat('drywall', { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
+      } else {
+        const matId = this.pbrRegistry && this.pbrRegistry.has(w.materialId) ? w.materialId : 'concreto-pintado';
+        wallMat = this._getPbrMat(matId, { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
+      }
+      const glassMat = this._getPbrMat('vidro-transparente', { width: 1.2, height: 1.2 }, this.mats.glass);
+      const frameMat = this.mats.steelDark || this._getPbrMat('metal-pintado', { width: 0.2, height: 2 }, this.mats.darkSteel || this.mats.steelDark);
+      const doorLeafMat = this._getPbrMat('madeira-envernizada', { width: 0.9, height: 2.1 }, this.mats.woodWarm);
+
+      const showDrywallComponents3D = w.assemblyId === 'wall-drywall-standard' && (this.structureOnly || this.xrayAssemblyWallId === w.id);
+      if (showDrywallComponents3D) {
+        wallGroup.userData.hasAssemblyComponents3D = true;
+        const ap = w.assemblyParams || {};
+        const spacingM = Number(ap.studSpacingM) > 0 ? Number(ap.studSpacingM) : 0.60;
+        const studProfM = Math.max(0.048, (Number(ap.studProfileMm) || 70) / 1000);
+        const boardThickM = Math.max(0.0125, ((Number(ap.boardThicknessMm) || 12.5) * (Number(ap.layersPerSide) === 2 ? 2 : 1)) / 1000);
+        const steelMat = this.mats.steelFrame || frameMat;
+        const woolMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.95, transparent: true, opacity: 0.55 });
+        const boardXrayMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7, transparent: true, opacity: this.structureOnly ? 0.22 : 0.35, side: THREE.DoubleSide });
+
+        // Guia superior contínua
+        const topTrack = new THREE.Mesh(new THREE.BoxGeometry(len, 0.035, studProfM), steelMat);
+        topTrack.position.set(len / 2, wallH - 0.0175, 0);
+        topTrack.castShadow = true;
+        wallGroup.add(topTrack);
+
+        // Guias inferiores nos trechos sem porta
+        let gCursor = 0;
+        for (const op of ops) {
+          const opS = Math.max(0, op.position - (op.width || 0.8) / 2);
+          const opE = Math.min(len, op.position + (op.width || 0.8) / 2);
+          if (op.type === 'door') {
+            if (opS - gCursor > 0.02) {
+              const bot = new THREE.Mesh(new THREE.BoxGeometry(opS - gCursor, 0.035, studProfM), steelMat);
+              bot.position.set((gCursor + opS) / 2, 0.0175, 0);
+              wallGroup.add(bot);
+            }
+            gCursor = opE;
+          }
+        }
+        if (len - gCursor > 0.02) {
+          const bot = new THREE.Mesh(new THREE.BoxGeometry(len - gCursor, 0.035, studProfM), steelMat);
+          bot.position.set((gCursor + len) / 2, 0.0175, 0);
+          wallGroup.add(bot);
+        }
+
+        // Montantes verticais conforme studSpacingM + reforços nas ombreiras
+        const studXs = [];
+        const baseCount = Math.floor(len / spacingM) + 1;
+        for (let i = 0; i < baseCount; i++) studXs.push(Math.min(len - 0.025, Math.max(0.025, i * spacingM)));
+        if (len - (baseCount - 1) * spacingM > 0.08) studXs.push(len - 0.025);
+        for (const op of ops) {
+          const opS = Math.max(0.025, op.position - (op.width || 0.8) / 2);
+          const opE = Math.min(len - 0.025, op.position + (op.width || 0.8) / 2);
+          studXs.push(opS, opE);
+        }
+        for (const sx of studXs) {
+          const insideDoor = ops.some((op) => op.type === 'door' && sx > op.position - (op.width || 0.8) / 2 + 0.03 && sx < op.position + (op.width || 0.8) / 2 - 0.03);
+          if (insideDoor) continue;
+          const stud = new THREE.Mesh(new THREE.BoxGeometry(0.038, Math.max(0.1, wallH - 0.07), studProfM * 0.94), steelMat);
+          stud.position.set(sx, wallH / 2, 0);
+          stud.castShadow = true;
+          wallGroup.add(stud);
+        }
+
+        // Lã mineral na cavidade + chapas translúcidas nas 2 faces
+        const boardOffZ = studProfM / 2 + boardThickM / 2;
+        const addDrywallSeg = (s0, s1, zBot, zTop) => {
+          const sLen = s1 - s0;
+          const sH = zTop - zBot;
+          if (sLen <= 0.02 || sH <= 0.02) return;
+          const cxS = (s0 + s1) / 2;
+          const cyS = zBot + sH / 2;
+          if (ap.includeInsulation !== false) {
+            const wool = new THREE.Mesh(new THREE.BoxGeometry(sLen, Math.max(0.05, sH - 0.08), Math.max(0.03, studProfM - 0.015)), woolMat);
+            wool.position.set(cxS, cyS, 0);
+            wallGroup.add(wool);
+          }
+          const b1 = new THREE.Mesh(new THREE.BoxGeometry(sLen, sH, boardThickM), boardXrayMat);
+          b1.position.set(cxS, cyS, boardOffZ);
+          wallGroup.add(b1);
+          const b2 = new THREE.Mesh(new THREE.BoxGeometry(sLen, sH, boardThickM), boardXrayMat);
+          b2.position.set(cxS, cyS, -boardOffZ);
+          wallGroup.add(b2);
+        };
+        let dCursor = 0;
+        for (const op of ops) {
+          const opS = Math.max(0, op.position - (op.width || 0.8) / 2);
+          const opE = Math.min(len, op.position + (op.width || 0.8) / 2);
+          addDrywallSeg(dCursor, opS, 0, wallH);
+          const sill = Math.min(wallH, op.sillHeight || 0);
+          const head = Math.min(wallH, sill + (op.height || 2.1));
+          if (sill > 0.02) addDrywallSeg(opS, opE, 0, sill);
+          if (wallH - head > 0.02) addDrywallSeg(opS, opE, head, wallH);
+          dCursor = opE;
+        }
+        addDrywallSeg(dCursor, len, 0, wallH);
+        buildingGroup.add(wallGroup);
+        this._registerPick(wallGroup, 'Parede Drywall (Componentes)', w.id, `${len.toFixed(2)}×${wallH.toFixed(2)} m · @${spacingM.toFixed(2)} m`);
+        continue;
+      }
+
       for (const op of ops) {
         const opStart = Math.max(0, op.position - (op.width || 0.8) / 2);
         const opEnd = Math.min(len, op.position + (op.width || 0.8) / 2);
+        const opW = opEnd - opStart;
         addSeg(cursor, opStart, 0, wallH, wallMat);
         const sill = Math.min(wallH, op.sillHeight || 0);
         const head = Math.min(wallH, sill + (op.height || 2.1));
         if (sill > 0.01) addSeg(opStart, opEnd, 0, sill, wallMat);
         if (wallH - head > 0.01) addSeg(opStart, opEnd, head, wallH, wallMat);
-        if (op.type === 'window' && head > sill) {
-          const gMesh = new THREE.Mesh(new THREE.BoxGeometry(opEnd - opStart, head - sill, 0.02), this.mats.glass);
-          gMesh.position.set((opStart + opEnd) / 2, sill + (head - sill) / 2, 0);
-          wallGroup.add(gMesh);
+
+        if (head > sill && opW > 0.1) {
+          const opH = head - sill;
+          const opCx = (opStart + opEnd) / 2;
+          const opCy = sill + opH / 2;
+          const opGroup = new THREE.Group();
+          opGroup.userData.entityType = 'opening';
+          opGroup.userData.entityId = op.id;
+
+          // Esquadria / batente metálico escuro
+          const jambT = 0.04;
+          const leftJamb = new THREE.Mesh(new THREE.BoxGeometry(jambT, opH, thick + 0.02), frameMat);
+          leftJamb.position.set(opStart + jambT / 2, opCy, 0);
+          opGroup.add(leftJamb);
+          const rightJamb = new THREE.Mesh(new THREE.BoxGeometry(jambT, opH, thick + 0.02), frameMat);
+          rightJamb.position.set(opEnd - jambT / 2, opCy, 0);
+          opGroup.add(rightJamb);
+
+          if (op.type === 'window') {
+            const gMesh = new THREE.Mesh(new THREE.BoxGeometry(opW - jambT * 2, opH, 0.02), glassMat);
+            gMesh.position.set(opCx, opCy, 0);
+            opGroup.add(gMesh);
+          } else if (op.type === 'door' && !this.structureOnly) {
+            const leaf = new THREE.Mesh(new THREE.BoxGeometry(Math.max(0.1, opW - jambT * 2), opH, 0.04), doorLeafMat);
+            leaf.position.set(opCx, opCy, 0);
+            leaf.castShadow = true;
+            opGroup.add(leaf);
+          }
+          wallGroup.add(opGroup);
         }
         cursor = opEnd;
       }
       addSeg(cursor, len, 0, wallH, wallMat);
-      g.add(wallGroup);
+      buildingGroup.add(wallGroup);
     }
 
-    // Móveis genéricos
-    for (const f of lvl.entities.furniture || []) {
-      const fw = f.dimensions?.w || 0.8;
-      const fh = f.dimensions?.h || 0.8;
-      const m = this._addBox(g, fw, 0.75, fh, f.position.x, f.position.y, 0.08, this.mats.woodWarm, true, true);
-      m.rotation.y = -((f.rotation || 0) * Math.PI) / 180;
-      m.userData.entityId = f.id;
-      this._registerPick(m, 'Mobiliário', f.label || f.type, `${fw.toFixed(2)} × ${fh.toFixed(2)} m`);
+    // Móveis realistas reutilizando _buildRealisticFurniture no sistema local de buildingGroup
+    if (!this.structureOnly) {
+      const woodMat = this._getPbrMat('madeira-natural', { width: 0.8, height: 0.8 }, this.mats.woodWarm);
+      for (const f of lvl.entities.furniture || []) {
+        const fw = f.dimensions?.w || 0.8;
+        const fh = f.dimensions?.h || 0.8;
+        if (typeof this._buildRealisticFurniture === 'function') {
+          const item = {
+            kind: f.type,
+            x: f.position.x - fw / 2,
+            y: f.position.y - fh / 2,
+            w: fw,
+            h: fh,
+            rot: f.rotation || 0,
+          };
+          const beforeLen = buildingGroup.children.length;
+          // Offset (5.0, 25.0) anula exatamente o offset [-5.0, -25.0] de _pt()
+          this._buildRealisticFurniture(buildingGroup, item, 5.0, 25.0, 0.08);
+          const added = buildingGroup.children[beforeLen];
+          if (added) {
+            added.userData.entityType = 'furniture';
+            added.userData.entityId = f.id;
+            this._registerPick(added, 'Mobiliário', f.label || f.type, `${fw.toFixed(2)} × ${fh.toFixed(2)} m`);
+            continue;
+          }
+        }
+        const m = addLocalBox(fw, 0.75, fh, f.position.x, f.position.y, 0.08, woodMat, true, true);
+        m.rotation.y = -((f.rotation || 0) * Math.PI) / 180;
+        m.userData.entityType = 'furniture';
+        m.userData.entityId = f.id;
+        this._registerPick(m, 'Mobiliário', f.label || f.type, `${fw.toFixed(2)} × ${fh.toFixed(2)} m`);
+      }
+    }
+
+    // Grade e eixos de referência apenas quando não há lote configurado (alinhados à origem/centro da geometria)
+    if (!hasSite) {
+      buildingGroup.updateMatrixWorld(true);
+      const bBox = new THREE.Box3().setFromObject(buildingGroup);
+      let gridCx = 0;
+      let gridCz = 0;
+      let gridSize = 24;
+      if (!bBox.isEmpty()) {
+        const bw = bBox.max.x - bBox.min.x;
+        const bd = bBox.max.z - bBox.min.z;
+        gridCx = Math.round((bBox.min.x + bBox.max.x) / 2);
+        gridCz = Math.round((bBox.min.z + bBox.max.z) / 2);
+        gridSize = Math.max(24, Math.ceil(Math.max(bw, bd) + 12));
+        if (gridSize % 2 !== 0) gridSize += 1;
+      }
+      const grid = new THREE.GridHelper(gridSize, gridSize, 0x475569, 0x1e293b);
+      grid.position.set(gridCx, 0, gridCz);
+      grid.userData.isGuide = true;
+      g.add(grid);
+      const axes = new THREE.AxesHelper(1.5);
+      axes.position.set(0, 0.01, 0);
+      axes.userData.isGuide = true;
+      g.add(axes);
     }
   }
 

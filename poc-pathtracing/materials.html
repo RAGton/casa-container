@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <title>GarCAD — Demonstração PBR Material Engine (Missão R1)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, system-ui, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+    #viewport { flex: 1; display: flex; align-items: center; justify-content: center; background: #020617; position: relative; }
+    canvas { max-width: 100%; max-height: 100%; object-fit: contain; border: 1px solid #334155; border-radius: 6px; }
+    #sidebar {
+      width: 320px;
+      background: #1e293b;
+      border-left: 1px solid #334155;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 13px;
+      overflow-y: auto;
+    }
+    h1 { font-size: 15px; font-weight: 700; }
+    .sub { font-size: 11px; color: #94a3b8; }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: #334155; }
+    .kv { display: flex; justify-content: space-between; font-size: 12px; }
+    .kv span:first-child { color: #94a3b8; }
+    .kv span:last-child { font-family: ui-monospace, monospace; }
+    #legend { font-size: 11px; line-height: 1.5; color: #cbd5e1; }
+  </style>
+  <script src="../pbr-material-registry.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "../node_modules/three/build/three.module.js",
+        "three/examples/jsm/": "../node_modules/three/examples/jsm/",
+        "three-mesh-bvh": "../node_modules/three-mesh-bvh/src/index.js",
+        "three-gpu-pathtracer": "../node_modules/three-gpu-pathtracer/src/index.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="viewport">
+    <canvas id="canvas"></canvas>
+  </div>
+  <aside id="sidebar">
+    <div>
+      <h1>GarCAD — PBR Material Engine</h1>
+      <div class="sub">16 materiais arquitetônicos • Escala física em metros</div>
+    </div>
+    <div class="row">
+      <button id="btnInteractive">Interactive</button>
+      <button id="btnPhotoreal" class="secondary">Photoreal (PT)</button>
+    </div>
+    <div class="kv"><span>Status</span><span id="statStatus">Pronto</span></div>
+    <div class="kv"><span>Amostras PT</span><span id="statSamples">0</span></div>
+    <div class="kv"><span>Materiais / Texturas</span><span id="statCache">-</span></div>
+    <div class="kv"><span>WebGL Mem (Geo/Tex)</span><span id="statMem">-</span></div>
+    <div id="legend">
+      Grade 4×4 (piso e blocos 1,2×1,2 m):<br/>
+      1. Concreto Aparente • 2. Concreto Pintado • 3. Reboco • 4. Drywall<br/>
+      5. Madeira Natural • 6. Madeira Envernizada • 7. Porcelanato • 8. Cerâmica<br/>
+      9. Granito • 10. Mármore • 11. Vidro Transparente • 12. Metal Pintado<br/>
+      13. Aço Escovado • 14. Grama • 15. Terra • 16. Tecido
+    </div>
+  </aside>
+  <script type="module" src="./materials.js"></script>
+</body>
+</html>

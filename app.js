@@ -1,7 +1,7 @@
 /**
  * Controlador principal: Planta 2D, Terreno 50x10m, Obra 3D (Three.js PBR + 10 Fases), Engenharia & Gestão Financeira
  */
-import { Renderer3D } from './renderer3d.js?v=29';
+import { Renderer3D } from './renderer3d.js?v=30';
 
 (function () {
   'use strict';
@@ -14,7 +14,16 @@ import { Renderer3D } from './renderer3d.js?v=29';
     ? CasaCommandManager.createCommandManager({ maxHistory: 50, onStateChanged: () => updateHistoryButtons() })
     : null;
   const projectStorage = typeof CasaProjectStorage !== 'undefined'
-    ? CasaProjectStorage.createStorageAdapter({ CasaData, CasaBudget, CasaSecurity, CasaArchModel })
+    ? CasaProjectStorage.createStorageAdapter({
+        CasaData,
+        CasaBudget,
+        CasaSecurity,
+        CasaArchModel,
+        CasaQuantityEngine: typeof CasaQuantityEngine !== 'undefined' ? CasaQuantityEngine : null,
+        CasaCostEngine: typeof CasaCostEngine !== 'undefined' ? CasaCostEngine : null,
+        CasaAssemblyEngine: typeof CasaAssemblyEngine !== 'undefined' ? CasaAssemblyEngine : null,
+        CasaComponentRegistry: typeof CasaComponentRegistry !== 'undefined' ? CasaComponentRegistry : null,
+      })
     : null;
 
   // ================= PALETA DE CORES EM TEMPO REAL =================
@@ -90,6 +99,8 @@ import { Renderer3D } from './renderer3d.js?v=29';
     electricalOnly: false,
     firstPerson: false,
     showOutlets3D: true,
+    xrayAssemblyWallId: null,
+    wallLaborRatePerM2: 55,
     solarHour: 10.5,
     northDeg: 0,
     stageStatus: {},
@@ -235,6 +246,9 @@ import { Renderer3D } from './renderer3d.js?v=29';
   }
 
   let saveProjectTimer = null;
+  let pendingSaveProjectId = null;
+  let pendingSavePayload = null;
+  let projectSaveChain = Promise.resolve();
 
   function setSaveStatus(text, isSaving) {
     if (!els || !els.saveStatusIndicator) return;
@@ -243,8 +257,8 @@ import { Renderer3D } from './renderer3d.js?v=29';
   }
 
   function buildPersistableData() {
-    return {
-      config: state.config,
+    const isFree = state.projectMode === 'free_cad';
+    const out = {
       soilType: state.soilType,
       floorSystem: state.floorSystem,
       finishLevel: state.finishLevel,
@@ -263,9 +277,129 @@ import { Renderer3D } from './renderer3d.js?v=29';
       palette: state.palette,
       customFurniture: state.customFurniture,
       furniture: state.customFurniture ? state.furniture : null,
-      projectMode: state.projectMode || 'parametric_v14',
-      archModel: state.projectMode === 'free_cad' ? state.archModel : null,
+      projectMode: isFree ? 'free_cad' : 'parametric_v14',
+      archModel: isFree ? state.archModel : null,
+      compras: { items: JSON.parse(JSON.stringify(comprasEstado)) },
     };
+    if (!isFree) {
+      out.config = state.config;
+    }
+    return out;
+  }
+
+  // ===== Helpers de UI leve (toast) e motores de projeto genérico (free_cad) =====
+  function showToast(msg, kind) {
+    const t = document.getElementById('garcadToast');
+    if (!t) { console.warn(msg); return; }
+    t.textContent = msg;
+    t.className = `garcad-toast${kind ? ' toast-' + kind : ''}`;
+    clearTimeout(showToast._tm);
+    showToast._tm = setTimeout(() => t.classList.add('hidden'), 4200);
+  }
+
+  function showConfirmDialog(opts) {
+    const o = typeof opts === 'string' ? { message: opts } : (opts || {});
+    const modal = document.getElementById('garcadDialogModal');
+    const titleEl = document.getElementById('garcadDialogTitle');
+    const msgEl = document.getElementById('garcadDialogMsg');
+    const inpEl = document.getElementById('garcadDialogInput');
+    const okBtn = document.getElementById('garcadDialogOk');
+    const cancelBtn = document.getElementById('garcadDialogCancel');
+    if (!modal || !okBtn || !cancelBtn) return Promise.resolve(false);
+
+    return new Promise((resolve) => {
+      if (titleEl) titleEl.textContent = o.title || 'Confirmar ação';
+      if (msgEl) msgEl.textContent = o.message || '';
+      if (inpEl) { inpEl.classList.add('hidden'); inpEl.value = ''; }
+      okBtn.textContent = o.confirmText || 'Confirmar';
+      modal.classList.remove('hidden');
+
+      const cleanup = (result) => {
+        modal.classList.add('hidden');
+        okBtn.removeEventListener('click', onOk);
+        cancelBtn.removeEventListener('click', onCancel);
+        modal.removeEventListener('click', onBackdrop);
+        document.removeEventListener('keydown', onKey);
+        resolve(result);
+      };
+      const onOk = () => cleanup(true);
+      const onCancel = () => cleanup(false);
+      const onBackdrop = (e) => { if (e.target === modal) cleanup(false); };
+      const onKey = (e) => { if (e.key === 'Escape') cleanup(false); else if (e.key === 'Enter') cleanup(true); };
+      okBtn.addEventListener('click', onOk);
+      cancelBtn.addEventListener('click', onCancel);
+      modal.addEventListener('click', onBackdrop);
+      document.addEventListener('keydown', onKey);
+      okBtn.focus();
+    });
+  }
+
+  function showPromptDialog(opts) {
+    const o = opts || {};
+    const modal = document.getElementById('garcadDialogModal');
+    const titleEl = document.getElementById('garcadDialogTitle');
+    const msgEl = document.getElementById('garcadDialogMsg');
+    const inpEl = document.getElementById('garcadDialogInput');
+    const okBtn = document.getElementById('garcadDialogOk');
+    const cancelBtn = document.getElementById('garcadDialogCancel');
+    if (!modal || !inpEl || !okBtn || !cancelBtn) return Promise.resolve(null);
+
+    return new Promise((resolve) => {
+      if (titleEl) titleEl.textContent = o.title || 'Editar';
+      if (msgEl) msgEl.textContent = o.message || '';
+      inpEl.classList.remove('hidden');
+      inpEl.value = o.defaultValue != null ? String(o.defaultValue) : '';
+      okBtn.textContent = o.confirmText || 'Salvar';
+      modal.classList.remove('hidden');
+
+      const cleanup = (result) => {
+        modal.classList.add('hidden');
+        inpEl.classList.add('hidden');
+        okBtn.removeEventListener('click', onOk);
+        cancelBtn.removeEventListener('click', onCancel);
+        modal.removeEventListener('click', onBackdrop);
+        document.removeEventListener('keydown', onKey);
+        resolve(result);
+      };
+      const onOk = () => cleanup(inpEl.value);
+      const onCancel = () => cleanup(null);
+      const onBackdrop = (e) => { if (e.target === modal) cleanup(null); };
+      const onKey = (e) => { if (e.key === 'Escape') cleanup(null); else if (e.key === 'Enter') cleanup(inpEl.value); };
+      okBtn.addEventListener('click', onOk);
+      cancelBtn.addEventListener('click', onCancel);
+      modal.addEventListener('click', onBackdrop);
+      document.addEventListener('keydown', onKey);
+      inpEl.focus();
+      inpEl.select();
+    });
+  }
+
+  function slugName(s) {
+    return String(s || 'projeto').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'projeto';
+  }
+
+  function computeArchDerived() {
+    state.projectQuantities = null;
+    state.archBudget = null;
+    if (state.projectMode !== 'free_cad' || !state.archModel) return;
+    if (typeof CasaQuantityEngine === 'undefined' || typeof CasaCostEngine === 'undefined') return;
+    try {
+      state.projectQuantities = CasaQuantityEngine.calculateProjectQuantities(state.archModel, {
+        componentRegistry,
+        assemblyEngine,
+        archModelApi: typeof CasaArchModel !== 'undefined' ? CasaArchModel : null,
+      });
+      const bo = state.budgetOptions || {};
+      state.archBudget = CasaCostEngine.estimateProjectCost(state.projectQuantities, componentRegistry, {
+        customPrices: state.customPrices,
+        finishLevel: state.finishLevel,
+        includeLabor: bo.includeLabor !== false,
+        includeSite: bo.includeSite !== false,
+        includeFurniture: bo.includeFurniture !== false,
+      });
+    } catch (err) {
+      console.error('Falha ao calcular quantitativos do projeto', err);
+    }
   }
 
   async function flushPendingSave() {
@@ -273,34 +407,43 @@ import { Renderer3D } from './renderer3d.js?v=29';
       clearTimeout(saveProjectTimer);
       saveProjectTimer = null;
     }
-    if (projectStorage && state.activeProjectId) {
-      try {
-        await projectStorage.updateProject(state.activeProjectId, buildPersistableData());
-        setSaveStatus('Salvo', false);
-      } catch (_) {
-        setSaveStatus('Erro ao salvar', true);
-      }
+    if (projectStorage && pendingSaveProjectId && pendingSavePayload) {
+      const targetId = pendingSaveProjectId;
+      const payload = pendingSavePayload;
+      pendingSaveProjectId = null;
+      pendingSavePayload = null;
+      projectSaveChain = projectSaveChain.then(async () => {
+        try {
+          await projectStorage.updateProject(targetId, payload);
+          setSaveStatus('Salvo', false);
+        } catch (err) {
+          console.error('Erro ao persistir projeto', targetId, err);
+          setSaveStatus('Erro ao salvar', true);
+        }
+      });
     }
+    await projectSaveChain;
   }
 
   function savePersisted() {
     commitPendingLegacyHistory();
     const payload = buildPersistableData();
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch (_) {}
+    // Chave legada global só é usada quando ProjectStorage não existe
+    if (!projectStorage) {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      } catch (_) {}
+      return;
+    }
 
-    if (projectStorage && state.activeProjectId) {
+    if (state.activeProjectId) {
       setSaveStatus('Salvando...', true);
       if (saveProjectTimer) clearTimeout(saveProjectTimer);
-      const targetId = state.activeProjectId;
-      saveProjectTimer = setTimeout(async () => {
-        try {
-          await projectStorage.updateProject(targetId, payload);
-          setSaveStatus('Salvo', false);
-        } catch (_) {
-          setSaveStatus('Erro ao salvar', true);
-        }
+      pendingSaveProjectId = state.activeProjectId;
+      pendingSavePayload = payload;
+      saveProjectTimer = setTimeout(() => {
+        saveProjectTimer = null;
+        flushPendingSave();
       }, 150);
     }
   }
@@ -309,9 +452,49 @@ import { Renderer3D } from './renderer3d.js?v=29';
     viewDashboard: document.getElementById('viewDashboard'),
     projectsGrid: document.getElementById('projectsGrid'),
     dashboardFeedback: document.getElementById('dashboardFeedback'),
-    btnDashNewTemplate: document.getElementById('btnDashNewTemplate'),
-    btnDashNewGeneric: document.getElementById('btnDashNewGeneric'),
+    btnDashNewEmpty: document.getElementById('btnDashNewEmpty'),
+    btnDashNewFromTemplate: document.getElementById('btnDashNewFromTemplate'),
     btnDashImport: document.getElementById('btnDashImport'),
+    projectCreateModal: document.getElementById('projectCreateModal'),
+    btnCloseCreateModal: document.getElementById('btnCloseCreateModal'),
+    btnCreateModeEmpty: document.getElementById('btnCreateModeEmpty'),
+    btnCreateModeTemplate: document.getElementById('btnCreateModeTemplate'),
+    templateGallerySection: document.getElementById('templateGallerySection'),
+    templateGallery: document.getElementById('templateGallery'),
+    projectCreateForm: document.getElementById('projectCreateForm'),
+    createProjName: document.getElementById('createProjName'),
+    createProjUnits: document.getElementById('createProjUnits'),
+    createStreetField: document.getElementById('createStreetField'),
+    createStreetOrient: document.getElementById('createStreetOrient'),
+    createUseSiteToggle: document.getElementById('createUseSiteToggle'),
+    createUseSiteCheckbox: document.getElementById('createUseSiteCheckbox'),
+    createLotFields: document.getElementById('createLotFields'),
+    createLotWidth: document.getElementById('createLotWidth'),
+    createLotLength: document.getElementById('createLotLength'),
+    createPlaceX: document.getElementById('createPlaceX'),
+    createPlaceY: document.getElementById('createPlaceY'),
+    createPlaceRot: document.getElementById('createPlaceRot'),
+    createProjError: document.getElementById('createProjError'),
+    btnCancelCreateProj: document.getElementById('btnCancelCreateProj'),
+    siteParamsPanel: document.getElementById('siteParamsPanel'),
+    siteEmptyBox: document.getElementById('siteEmptyBox'),
+    siteActiveBox: document.getElementById('siteActiveBox'),
+    btnRemoveSite: document.getElementById('btnRemoveSite'),
+    siteInitW: document.getElementById('siteInitW'),
+    siteInitL: document.getElementById('siteInitL'),
+    btnEnableSite: document.getElementById('btnEnableSite'),
+    siteLotW: document.getElementById('siteLotW'),
+    siteLotL: document.getElementById('siteLotL'),
+    siteStreetOrient: document.getElementById('siteStreetOrient'),
+    sitePlaceX: document.getElementById('sitePlaceX'),
+    sitePlaceY: document.getElementById('sitePlaceY'),
+    sitePlaceRot: document.getElementById('sitePlaceRot'),
+    btnApplySite: document.getElementById('btnApplySite'),
+    siteSetbacksSummary: document.getElementById('siteSetbacksSummary'),
+    btnAddExtSidewalk: document.getElementById('btnAddExtSidewalk'),
+    btnAddExtGarage: document.getElementById('btnAddExtGarage'),
+    btnAddExtGarden: document.getElementById('btnAddExtGarden'),
+    siteElementsList: document.getElementById('siteElementsList'),
     btnBackToProjects: document.getElementById('btnBackToProjects'),
     activeProjectName: document.getElementById('activeProjectName'),
     brandSubtitle: document.getElementById('brandSubtitle'),
@@ -400,6 +583,20 @@ import { Renderer3D } from './renderer3d.js?v=29';
   };
 
   const r2d = new Renderer2D(els.canvas2dHost, {
+    onSelectEntity(type, id) {
+      if (state.projectMode !== 'free_cad' || !selectionManager) return;
+      if (!type || !id) {
+        selectionManager.clear();
+      } else {
+        const lvl = state.archModel && state.archModel.levels && state.archModel.levels[0];
+        selectionManager.select({
+          entityType: type,
+          entityId: id,
+          levelId: type === 'site_element' ? 'site' : (lvl ? lvl.id : 'lvl_terreo'),
+        }, false);
+      }
+      renderInspector();
+    },
     onSelectRoom(roomId) {
       state.selectedRoomId = roomId;
       state.selectedLotZone = null;
@@ -435,7 +632,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
         } else if (action.type === 'add_room') {
           const valid = CasaArchModel.isValidPolygon(action.boundary);
           if (!valid.ok) {
-            alert(valid.error);
+            showToast(valid.error, 'warn');
             return;
           }
           const count = (state.archModel.levels[0]?.entities.rooms.length || 0) + 1;
@@ -463,7 +660,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
           recompute(true);
         }
       } catch (err) {
-        alert(err && err.message ? err.message : 'Operação CAD inválida.');
+        showToast(err && err.message ? err.message : 'Operação CAD inválida.', 'error');
       }
     },
   });
@@ -476,6 +673,15 @@ import { Renderer3D } from './renderer3d.js?v=29';
   });
 
   const r3d = new Renderer3D(els.canvas3d, {
+    onSelectEntity(type, id) {
+      if (state.projectMode !== 'free_cad' || !selectionManager) return;
+      if (!type || !id) { selectionManager.clear(); }
+      else {
+        const lvl = state.archModel && state.archModel.levels && state.archModel.levels[0];
+        selectionManager.select({ entityType: type, entityId: id, levelId: type === 'site_element' ? 'site' : (lvl ? lvl.id : 'lvl_terreo') }, false);
+      }
+      renderInspector();
+    },
     onHoverInfo(hit) {
       if (!hit || !els.tooltip3d) {
         if (els.tooltip3d) els.tooltip3d.classList.add('hidden');
@@ -495,10 +701,22 @@ import { Renderer3D } from './renderer3d.js?v=29';
     },
   });
 
-  function recompute(preserveCustomFurniture) {
+  function recompute(preserveCustomFurniture, opts) {
+    const skipSave = Boolean(opts && opts.skipSave);
+    if (state.projectMode === 'free_cad') {
+      state.layout = null;
+      state.footings = null;
+      state.budget = null;
+      computeArchDerived();
+      renderAll();
+      if (!skipSave) savePersisted();
+      return;
+    }
     state.config = CasaData.clampConfig(state.config);
     state.layout = CasaData.computeLayout(state.config);
     state.footings = CasaData.computeFootings(state.layout, state.soilType);
+    state.projectQuantities = null;
+    state.archBudget = null;
     state.budget = CasaBudget.computeBudget(state.layout, state.footings, {
       floorSystem: state.floorSystem,
       finishLevel: state.finishLevel,
@@ -515,12 +733,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
     }
     syncSliders();
     renderAll();
-    if (state.projectMode === 'free_cad' && state.archModel && typeof CasaArchModel !== 'undefined') {
-      const sum = CasaArchModel.getProjectSummary(state.archModel);
-      if (els.kpiInternal) els.kpiInternal.textContent = fmtArea(sum.totalFloorArea || 0);
-      if (els.kpiDeck) els.kpiDeck.textContent = '—';
-      if (els.kpiBudget) els.kpiBudget.textContent = 'R$ 0';
-    } else if (typeof CasaArchModel !== 'undefined') {
+    if (typeof CasaArchModel !== 'undefined') {
       state.archModel = CasaArchModel.fromLegacyV14(state.layout, {
         projectId: state.activeProjectId || 'arch_v14',
         name: state.activeProjectName,
@@ -528,7 +741,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
         furniture: state.furniture,
       });
     }
-    savePersisted();
+    if (!skipSave) savePersisted();
   }
 
   function syncSliders() {
@@ -554,6 +767,36 @@ import { Renderer3D } from './renderer3d.js?v=29';
   }
 
   function renderKPIsAndWarnings() {
+    const lblInt = document.getElementById('kpiInternalLabel');
+    const lblExt = document.getElementById('kpiExternalLabel');
+    if (state.projectMode === 'free_cad') {
+      if (lblInt) lblInt.textContent = 'Área Interna';
+      if (lblExt) lblExt.textContent = 'Área Externa';
+      const sm = (state.projectQuantities && state.projectQuantities.summary) || {};
+      const internalArea = Number(sm.internalAreaM2 ?? 0);
+      const externalArea = Number(sm.externalAreaM2 ?? 0);
+      const totalBudget = Number((state.archBudget && state.archBudget.grandTotal) ?? 0);
+      if (els.kpiInternal) els.kpiInternal.textContent = fmtArea(internalArea);
+      if (els.kpiDeck) els.kpiDeck.textContent = externalArea > 0 ? fmtArea(externalArea) : '0,00 m²';
+      if (els.kpiBudget) els.kpiBudget.textContent = fmtBRL(totalBudget);
+
+      const archWarnings = [];
+      const sb = state.projectQuantities && state.projectQuantities.site && state.projectQuantities.site.setbacks;
+      if (sb && !sb.insideLot) {
+        archWarnings.push('Edificação ultrapassa os limites do terreno configurado.');
+      }
+      if (archWarnings.length > 0) {
+        els.warningsBox.classList.remove('hidden');
+        els.warningsBox.innerHTML = archWarnings.map((w) => `<div>⚠ ${esc(w)}</div>`).join('');
+      } else {
+        els.warningsBox.classList.add('hidden');
+        els.warningsBox.innerHTML = '';
+      }
+      return;
+    }
+
+    if (lblInt) lblInt.textContent = 'Casa Interna';
+    if (lblExt) lblExt.textContent = 'Varanda';
     const s = state.layout.summary;
     els.kpiInternal.textContent = fmtArea(s.coveredInternalArea);
     els.kpiDeck.textContent = fmtArea(s.deckArea);
@@ -568,6 +811,8 @@ import { Renderer3D } from './renderer3d.js?v=29';
     }
   }
 
+  let openInspectorComps = new Set();
+
   function renderInspector() {
     if (state.projectMode === 'free_cad') {
       const primary = selectionManager ? selectionManager.getPrimary() : null;
@@ -580,27 +825,256 @@ import { Renderer3D } from './renderer3d.js?v=29';
         const w = lvl.entities.walls.find((x) => x.id === primary.entityId);
         if (w) {
           const len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+          const availableAssemblies = assemblyEngine && typeof assemblyEngine.listTypes === 'function'
+            ? assemblyEngine.listTypes('wall')
+            : [{ id: 'wall-drywall-standard', name: 'Parede Drywall Estruturada' }];
+          const explicitAsmId = w.assemblyId || '';
+          const effectiveAsmId = explicitAsmId || (assemblyEngine && typeof assemblyEngine.getDefaultAssemblyForSystem === 'function'
+            ? assemblyEngine.getDefaultAssemblyForSystem(w.constructionSystemId || 'alvenaria')
+            : '');
+          const isExplicitSpec = Boolean(explicitAsmId);
+          const resolvedAssembly = effectiveAsmId && assemblyEngine && assemblyEngine.has(effectiveAsmId)
+            ? assemblyEngine.resolveAssembly(effectiveAsmId, w.assemblyParams || {})
+            : null;
+          const isDrywall = Boolean(resolvedAssembly && resolvedAssembly.assemblyId === 'wall-drywall-standard');
+          const qtyReport = resolvedAssembly && typeof CasaQuantityEngine !== 'undefined'
+            ? CasaQuantityEngine.calculateWallQuantities(
+              Object.assign({}, w, { specificationSource: isExplicitSpec ? 'explicit' : 'inferred_hypothesis' }),
+              lvl.entities.openings,
+              resolvedAssembly,
+              componentRegistry
+            )
+            : null;
+          const laborRate = Number.isFinite(Number(state.wallLaborRatePerM2)) && Number(state.wallLaborRatePerM2) >= 0
+            ? Number(state.wallLaborRatePerM2)
+            : 55;
+          const costReport = qtyReport && typeof CasaCostEngine !== 'undefined'
+            ? CasaCostEngine.estimateWallCost(qtyReport, componentRegistry, { customPrices: state.customPrices, laborRatePerM2: laborRate })
+            : null;
+          const ap = (resolvedAssembly && resolvedAssembly.params) || {
+            studProfileMm: 70,
+            studSpacingM: 0.60,
+            boardThicknessMm: 12.5,
+            layersPerSide: 1,
+            boardType: 'st',
+            boardOrientation: 'vertical',
+            includeInsulation: true,
+          };
+          const xrayActive = state.xrayAssemblyWallId === w.id;
+          const wallOps = (lvl.entities.openings || []).filter((o) => o.hostWallId === w.id);
+          const asmOptionsHtml = [
+            `<option value="" ${!explicitAsmId ? 'selected' : ''}>Genérica (hipótese pelo sistema)</option>`,
+            ...availableAssemblies.map((t) => `<option value="${esc(t.id)}" ${explicitAsmId === t.id ? 'selected' : ''}>${esc(t.name)}</option>`),
+          ].join('');
+
+          const costByComp = {};
+          if (costReport && Array.isArray(costReport.lines)) {
+            for (const ln of costReport.lines) costByComp[ln.componentId] = ln;
+          }
+          const originBadge = (pType) => {
+            if (pType === 'user_configured') return '<span class="tag" style="color:#34d399;border-color:rgba(52,211,153,0.45)">Usuário</span>';
+            if (pType === 'commercial_source') return '<span class="tag" style="color:#38bdf8;border-color:rgba(56,189,248,0.45)">Comercial</span>';
+            if (pType === 'unknown') return '<span class="tag tag-warn">A informar</span>';
+            return '<span class="tag">Estimativa</span>';
+          };
+
           els.roomInspector.innerHTML = `
-            <h3>Parede (${esc(w.constructionSystemId)})</h3>
+            <h3>Parede (${esc(w.id)} · ${esc(w.constructionSystemId || 'alvenaria')})</h3>
+            <div class="insp-spec-status ${isExplicitSpec ? 'explicit' : 'hypothesis'}">
+              ${isExplicitSpec
+                ? '<strong>Especificação explícita:</strong> Composição construtiva vinculada a esta parede.'
+                : `<strong>Hipótese técnica:</strong> Parede original sem composição explícita; simulando padrão de <em>${esc(w.constructionSystemId || 'alvenaria')}</em>.`}
+              ${wallOps.length > 0 ? `<div class="muted" style="margin-top:2px;">Vãos hospedados: ${wallOps.map((o) => `${esc(o.label || o.type)} (${Number(o.width).toFixed(2)}×${Number(o.height).toFixed(2)} m)`).join(', ')}</div>` : ''}
+            </div>
             <div class="inspector-edit-grid">
               <label><span>Comprimento (m)</span><input id="inspWallLen" type="number" step="0.05" min="0.1" value="${len.toFixed(2)}" /></label>
               <label><span>Espessura (m)</span><input id="inspWallThick" type="number" step="0.01" min="0.05" value="${Number(w.thickness).toFixed(2)}" /></label>
               <label><span>Altura (m)</span><input id="inspWallHeight" type="number" step="0.1" min="0.5" value="${Number(w.height).toFixed(2)}" /></label>
+              <label style="grid-column:span 2"><span>Composição Construtiva</span>
+                <select id="inspWallAssembly">${asmOptionsHtml}</select>
+              </label>
             </div>
+            ${isDrywall ? `
+              <div id="inspAssemblyParams" class="inspector-edit-grid" style="margin-top:8px;">
+                <label><span>Perfil (mm)</span>
+                  <select id="inspDwProfile">
+                    <option value="48" ${ap.studProfileMm === 48 ? 'selected' : ''}>48 mm</option>
+                    <option value="70" ${ap.studProfileMm === 70 ? 'selected' : ''}>70 mm</option>
+                    <option value="90" ${ap.studProfileMm === 90 ? 'selected' : ''}>90 mm</option>
+                  </select>
+                </label>
+                <label><span>Espaçamento</span>
+                  <select id="inspDwSpacing">
+                    <option value="0.4" ${ap.studSpacingM === 0.4 ? 'selected' : ''}>0,40 m</option>
+                    <option value="0.6" ${ap.studSpacingM === 0.6 ? 'selected' : ''}>0,60 m</option>
+                  </select>
+                </label>
+                <label><span>Chapa (mm)</span>
+                  <select id="inspDwBoard">
+                    <option value="12.5" ${ap.boardThicknessMm === 12.5 ? 'selected' : ''}>12,5 mm</option>
+                    <option value="15" ${ap.boardThicknessMm === 15 ? 'selected' : ''}>15,0 mm</option>
+                  </select>
+                </label>
+                <label><span>Tipo Chapa</span>
+                  <select id="inspDwBoardType">
+                    <option value="st" ${ap.boardType !== 'ru' ? 'selected' : ''}>Standard (ST)</option>
+                    <option value="ru" ${ap.boardType === 'ru' ? 'selected' : ''}>Resist. Umidade (RU)</option>
+                  </select>
+                </label>
+                <label><span>Camadas / Face</span>
+                  <select id="inspDwLayers">
+                    <option value="1" ${ap.layersPerSide !== 2 ? 'selected' : ''}>Simples (1+1)</option>
+                    <option value="2" ${ap.layersPerSide === 2 ? 'selected' : ''}>Dupla (2+2)</option>
+                  </select>
+                </label>
+                <label><span>Orientação</span>
+                  <select id="inspDwOrientation">
+                    <option value="vertical" ${ap.boardOrientation !== 'horizontal' ? 'selected' : ''}>Vertical (1,20×2,40)</option>
+                    <option value="horizontal" ${ap.boardOrientation === 'horizontal' ? 'selected' : ''}>Horizontal (2,40×1,20)</option>
+                  </select>
+                </label>
+                <label style="grid-column:span 2"><span>Isolamento</span>
+                  <select id="inspDwInsulation">
+                    <option value="1" ${ap.includeInsulation ? 'selected' : ''}>Lã mineral 50 mm</option>
+                    <option value="0" ${!ap.includeInsulation ? 'selected' : ''}>Sem isolamento</option>
+                  </select>
+                </label>
+              </div>
+              <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+                <button id="btnToggleWallXray3D" type="button" class="mini-btn ${xrayActive ? 'active accent' : ''}">${xrayActive ? 'Ocultar Raio-X 3D' : 'Ver Componentes 3D (Raio-X)'}</button>
+              </div>
+            ` : ''}
+            ${qtyReport && costReport ? `
+              <div id="inspAssemblySummary" class="inspector-card compact" style="margin-top:8px;font-size:11.5px;">
+                <div><strong>Área líquida:</strong> ${qtyReport.geometry.netAreaM2.toFixed(2)} m² (bruta ${qtyReport.geometry.grossAreaM2.toFixed(2)} m² · vãos ${qtyReport.geometry.openingsAreaM2.toFixed(2)} m²)</div>
+                <div><strong>Peso estimado:</strong> ${qtyReport.totalWeightKg.toFixed(1)} kg (${qtyReport.weightPerM2Kg.toFixed(1)} kg/m²)</div>
+                <div><strong>Custo estimado:</strong> <strong id="inspWallTotalCost">${fmtBRL(costReport.totalEstimatedCost)}</strong> <span class="muted">(Mat: ${fmtBRL(costReport.materialTotal)} + M.O.: ${fmtBRL(costReport.laborTotal)})</span></div>
+                <div style="display:flex;align-items:center;gap:6px;margin-top:5px;">
+                  <span class="muted" style="font-size:10.5px;">M.O. configurável (R$/m²):</span>
+                  <input id="inspWallLaborRate" type="number" step="5" min="0" value="${laborRate.toFixed(2)}" style="width:74px;padding:2px 5px;font-size:11px;" />
+                </div>
+                <div id="inspComponentList" class="insp-comp-list" style="margin-top:8px;">
+                  <div class="section-title" style="margin:0 0 4px;">Componentes da Composição (${qtyReport.items.length})</div>
+                  ${qtyReport.items.map((it) => {
+                    const cl = costByComp[it.componentId] || {};
+                    const unitP = cl.unitPrice !== null && cl.unitPrice !== undefined ? Number(cl.unitPrice).toFixed(2) : '';
+                    const priceKey = `estrutura_paredes:${it.componentId}`;
+                    const massDesc = it.unitMassSpec && it.unitMassSpec.value !== null
+                      ? `${it.unitMassSpec.value} ${it.unitMassSpec.unitLabel}`
+                      : 'Sem massa unitária';
+                    return `
+                      <details class="insp-comp-item" data-comp-id="${esc(it.componentId)}" ${openInspectorComps.has(it.componentId) ? 'open' : ''}>
+                        <summary>
+                          <span class="insp-comp-role">${esc(it.role)}</span>
+                          <strong>${it.purchaseQuantity}× ${esc(it.commercialUnit)}</strong>
+                          ${originBadge(cl.priceType || 'unknown')}
+                        </summary>
+                        <div class="insp-comp-details">
+                          <div><strong>Componente:</strong> ${esc(it.name)}</div>
+                          <div><strong>Fórmula:</strong> <code>${esc(it.formula || '—')}</code></div>
+                          <div><strong>Bruto:</strong> ${it.grossQuantity} ${esc(it.unit)} · <strong>Perda:</strong> ${(Number(it.wastePct || 0) * 100).toFixed(0)}% · <strong>Final:</strong> ${it.finalQuantity} ${esc(it.unit)}</div>
+                          <div><strong>Peso:</strong> ${it.estimatedWeightKg != null ? `${Number(it.estimatedWeightKg).toFixed(2)} kg` : 'Desconhecido'} (${esc(massDesc)})</div>
+                          <div class="muted">${esc((it.assumptions || []).join(' '))}</div>
+                          <div class="insp-comp-price-row">
+                            <label>R$ / ${esc(it.commercialUnit)}:
+                              <input type="number" step="0.5" min="0" class="insp-comp-price" data-insp-price-key="${esc(priceKey)}" value="${unitP}" placeholder="Informar" />
+                            </label>
+                            <span>Subtotal: <strong>${cl.subtotal != null ? fmtBRL(cl.subtotal) : 'A informar'}</strong></span>
+                          </div>
+                        </div>
+                      </details>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
           `;
           const applyWallDim = (patch) => {
             const cmd = CasaCommandManager.createResizeEntityCommand(state.archModel, primary, patch, CasaArchModel);
             commandManager.execute(cmd);
             recompute(true);
           };
+          const applyAssemblyUpdate = (nextId, nextParams) => {
+            if (!assemblyEngine || typeof CasaCommandManager.createSetWallAssemblyCommand !== 'function') return;
+            const res = nextId ? assemblyEngine.resolveAssembly(nextId, nextParams || {}) : null;
+            const cmd = CasaCommandManager.createSetWallAssemblyCommand(
+              state.archModel,
+              w.id,
+              nextId || null,
+              res ? res.params : null,
+              res ? res.computedThicknessM : w.thickness,
+              res ? { constructionSystemId: res.constructionSystemId, materialId: res.pbrMaterialId } : null
+            );
+            commandManager.execute(cmd);
+            recompute(true);
+          };
           document.getElementById('inspWallLen')?.addEventListener('change', (e) => applyWallDim({ length: Number(e.target.value) }));
           document.getElementById('inspWallThick')?.addEventListener('change', (e) => applyWallDim({ thickness: Number(e.target.value) }));
           document.getElementById('inspWallHeight')?.addEventListener('change', (e) => applyWallDim({ height: Number(e.target.value) }));
+          document.getElementById('inspWallAssembly')?.addEventListener('change', (e) => {
+            const nextId = e.target.value || null;
+            applyAssemblyUpdate(nextId, nextId === 'wall-drywall-standard' ? ap : null);
+          });
+          const readDwParams = () => ({
+            studProfileMm: Number(document.getElementById('inspDwProfile')?.value || 70),
+            studSpacingM: Number(document.getElementById('inspDwSpacing')?.value || 0.6),
+            boardThicknessMm: Number(document.getElementById('inspDwBoard')?.value || 12.5),
+            boardType: document.getElementById('inspDwBoardType')?.value || 'st',
+            layersPerSide: Number(document.getElementById('inspDwLayers')?.value || 1),
+            boardOrientation: document.getElementById('inspDwOrientation')?.value || 'vertical',
+            includeInsulation: document.getElementById('inspDwInsulation')?.value === '1',
+          });
+          ['inspDwProfile', 'inspDwSpacing', 'inspDwBoard', 'inspDwBoardType', 'inspDwLayers', 'inspDwOrientation', 'inspDwInsulation'].forEach((id) => {
+            document.getElementById(id)?.addEventListener('change', () => applyAssemblyUpdate('wall-drywall-standard', readDwParams()));
+          });
+          document.getElementById('btnToggleWallXray3D')?.addEventListener('click', () => {
+            state.xrayAssemblyWallId = state.xrayAssemblyWallId === w.id ? null : w.id;
+            if (r3d && typeof r3d.setXrayAssemblyWall === 'function') {
+              r3d.setXrayAssemblyWall(state.xrayAssemblyWallId);
+            }
+            renderInspector();
+          });
+          document.getElementById('inspWallLaborRate')?.addEventListener('change', (e) => {
+            const nextRate = Math.max(0, Number(e.target.value) || 0);
+            state.wallLaborRatePerM2 = nextRate;
+            renderInspector();
+          });
+          els.roomInspector.querySelectorAll('.insp-comp-item[data-comp-id]').forEach((det) => {
+            det.addEventListener('toggle', () => {
+              const cid = det.getAttribute('data-comp-id');
+              if (!cid) return;
+              if (det.open) openInspectorComps.add(cid);
+              else openInspectorComps.delete(cid);
+            });
+          });
+          els.roomInspector.querySelectorAll('.insp-comp-price[data-insp-price-key]').forEach((inp) => {
+            inp.addEventListener('change', (e) => {
+              const key = e.target.getAttribute('data-insp-price-key');
+              const parsed = parseFloat(e.target.value);
+              const nextVal = Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
+              pushHistory();
+              state.customPrices[key] = nextVal;
+              recompute(true);
+            });
+          });
           return;
         }
       } else if (primary.entityType === 'room') {
         const r = lvl.entities.rooms.find((x) => x.id === primary.entityId);
         if (r) {
+          const matDefs = (typeof CasaPBRMaterialRegistry !== 'undefined' && CasaPBRMaterialRegistry.DEFAULT_MATERIAL_DEFINITIONS) || [
+            { id: 'porcelanato', name: 'Porcelanato' },
+            { id: 'madeira-natural', name: 'Madeira Natural' },
+            { id: 'concreto-aparente', name: 'Concreto Aparente' },
+            { id: 'grama', name: 'Grama' },
+            { id: 'drywall', name: 'Drywall' },
+            { id: 'reboco', name: 'Reboco' },
+          ];
+          const buildMatOpts = (curId) => [
+            `<option value="" ${!curId ? 'selected' : ''}>Padrão do sistema</option>`,
+            ...matDefs.map((m) => `<option value="${esc(m.id)}" ${curId === m.id ? 'selected' : ''}>${esc(m.name)}</option>`),
+          ].join('');
+
           els.roomInspector.innerHTML = `
             <h3>${esc(r.name)}</h3>
             <div class="inspector-metrics">
@@ -609,15 +1083,30 @@ import { Renderer3D } from './renderer3d.js?v=29';
             </div>
             <div class="inspector-edit-grid">
               <label style="grid-column:span 2"><span>Nome do Cômodo</span><input id="inspRoomName" type="text" value="${esc(r.name)}" /></label>
+              <label style="grid-column:span 2"><span>Material do Piso</span>
+                <select id="inspRoomFloorMat">${buildMatOpts(r.floorMaterialId || 'porcelanato')}</select>
+              </label>
+              <label style="grid-column:span 2"><span>Material das Paredes</span>
+                <select id="inspRoomWallMat">${buildMatOpts(r.wallMaterialId || '')}</select>
+              </label>
+              <label style="grid-column:span 2"><span>Material do Teto / Forro</span>
+                <select id="inspRoomCeilingMat">${buildMatOpts(r.ceilingMaterialId || '')}</select>
+              </label>
             </div>
           `;
+          const applyRoomPatch = (patch) => {
+            const cmd = CasaCommandManager.createUpdateEntityCommand(state.archModel, primary, patch);
+            commandManager.execute(cmd);
+            recompute(true);
+          };
           document.getElementById('inspRoomName')?.addEventListener('change', (e) => {
             const clean = typeof CasaSecurity !== 'undefined' ? CasaSecurity.sanitizeText(e.target.value, 80) : e.target.value;
             if (!clean) return;
-            const cmd = CasaCommandManager.createUpdateEntityCommand(state.archModel, primary, { name: clean });
-            commandManager.execute(cmd);
-            recompute(true);
+            applyRoomPatch({ name: clean });
           });
+          document.getElementById('inspRoomFloorMat')?.addEventListener('change', (e) => applyRoomPatch({ floorMaterialId: e.target.value || 'porcelanato' }));
+          document.getElementById('inspRoomWallMat')?.addEventListener('change', (e) => applyRoomPatch({ wallMaterialId: e.target.value || null }));
+          document.getElementById('inspRoomCeilingMat')?.addEventListener('change', (e) => applyRoomPatch({ ceilingMaterialId: e.target.value || null }));
           return;
         }
       } else if (primary.entityType === 'opening') {
@@ -638,7 +1127,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
               commandManager.execute(cmd);
               recompute(true);
             } catch (err) {
-              alert(err.message);
+              showToast(err.message, 'error');
               renderInspector();
             }
           };
@@ -648,6 +1137,106 @@ import { Renderer3D } from './renderer3d.js?v=29';
           document.getElementById('inspOpPos')?.addEventListener('change', (e) => applyOpDim({ position: Number(e.target.value) }));
           return;
         }
+      } else if (primary.entityType === 'furniture') {
+          const f = (lvl.entities.furniture || []).find((x) => x.id === primary.entityId);
+          if (f) {
+            const px = (f.position && Number(f.position.x)) || 0;
+            const py = (f.position && Number(f.position.y)) || 0;
+            const matOpts = typeof CasaPBRMaterialRegistry !== 'undefined' && Array.isArray(CasaPBRMaterialRegistry.DEFAULT_MATERIAL_DEFINITIONS)
+              ? CasaPBRMaterialRegistry.DEFAULT_MATERIAL_DEFINITIONS
+              : [];
+            const matSelect = matOpts.length > 0
+              ? `<select id="inspFurnMat"><option value="">Padrão</option>${matOpts.map((m) => `<option value="${esc(m.id)}" ${f.materialId === m.id ? 'selected' : ''}>${esc(m.name || m.id)}</option>`).join('')}</select>`
+              : `<input id="inspFurnMat" type="text" maxlength="40" value="${esc(f.materialId || '')}" />`;
+            els.roomInspector.innerHTML = `
+              <div class="insp-title">Móvel (${esc(f.type || 'mobiliario')})</div>
+              <div class="cad-params-grid">
+                <label class="cad-span-2"><span>Nome</span><input id="inspFurnLabel" type="text" maxlength="48" value="${esc(f.label || f.type || '')}" /></label>
+                <label><span>Posição X (m)</span><input id="inspFurnX" type="number" step="0.05" value="${px.toFixed(2)}" /></label>
+                <label><span>Posição Y (m)</span><input id="inspFurnY" type="number" step="0.05" value="${py.toFixed(2)}" /></label>
+                <label><span>Largura (m)</span><input id="inspFurnW" type="number" step="0.05" min="0.1" max="10" value="${Number(f.width || 0.8).toFixed(2)}" /></label>
+                <label><span>Profund. (m)</span><input id="inspFurnD" type="number" step="0.05" min="0.1" max="10" value="${Number(f.depth || 0.8).toFixed(2)}" /></label>
+                <label><span>Rotação (°)</span><input id="inspFurnRot" type="number" step="5" min="-360" max="360" value="${Number(f.rotationDeg || 0).toFixed(0)}" /></label>
+                <label><span>Material</span>${matSelect}</label>
+              </div>
+              <button id="btnInspDelFurn" type="button" class="mini-btn" style="margin-top:8px;width:100%;border-color:rgba(248,113,113,0.45);color:#fecaca;">Excluir Móvel</button>
+            `;
+            const applyFurn = (patch) => {
+              try {
+                const cmd = CasaCommandManager.createUpdateEntityCommand(state.archModel, primary, patch);
+                commandManager.execute(cmd);
+                recompute(true);
+              } catch (err) {
+                showToast(err && err.message ? err.message : 'Erro ao atualizar móvel.', 'error');
+                renderInspector();
+              }
+            };
+            document.getElementById('inspFurnLabel')?.addEventListener('change', (e) => applyFurn({ label: (e.target.value || '').trim() || f.type }));
+            document.getElementById('inspFurnX')?.addEventListener('change', (e) => applyFurn({ position: { x: Number(e.target.value) || 0, y: py } }));
+            document.getElementById('inspFurnY')?.addEventListener('change', (e) => applyFurn({ position: { x: px, y: Number(e.target.value) || 0 } }));
+            document.getElementById('inspFurnW')?.addEventListener('change', (e) => applyFurn({ width: Math.max(0.1, Number(e.target.value) || f.width) }));
+            document.getElementById('inspFurnD')?.addEventListener('change', (e) => applyFurn({ depth: Math.max(0.1, Number(e.target.value) || f.depth) }));
+            document.getElementById('inspFurnRot')?.addEventListener('change', (e) => applyFurn({ rotationDeg: Number(e.target.value) || 0 }));
+            document.getElementById('inspFurnMat')?.addEventListener('change', (e) => applyFurn({ materialId: e.target.value || null }));
+            document.getElementById('btnInspDelFurn')?.addEventListener('click', () => {
+              const cmd = CasaCommandManager.createDeleteSelectedCommand(state.archModel, selectionManager, CasaArchModel);
+              commandManager.execute(cmd);
+              selectionManager.clear();
+              recompute(true);
+            });
+            return;
+          }
+        } else if (primary.entityType === 'site_element') {
+          const ext = state.archModel && state.archModel.site && Array.isArray(state.archModel.site.elements)
+            ? state.archModel.site.elements.find((x) => x.id === primary.entityId)
+            : null;
+          if (ext) {
+            const matOpts = typeof CasaPBRMaterialRegistry !== 'undefined' && Array.isArray(CasaPBRMaterialRegistry.DEFAULT_MATERIAL_DEFINITIONS)
+              ? CasaPBRMaterialRegistry.DEFAULT_MATERIAL_DEFINITIONS
+              : [];
+            const matSelect = matOpts.length > 0
+              ? `<select id="inspSiteElMat"><option value="">Padrão</option>${matOpts.map((m) => `<option value="${esc(m.id)}" ${ext.materialId === m.id ? 'selected' : ''}>${esc(m.name || m.id)}</option>`).join('')}</select>`
+              : `<input id="inspSiteElMat" type="text" maxlength="40" value="${esc(ext.materialId || '')}" />`;
+            els.roomInspector.innerHTML = `
+              <div class="insp-title">Elemento Externo (${esc(ext.type || 'terreno')})</div>
+              <div class="cad-params-grid">
+                <label class="cad-span-2"><span>Nome</span><input id="inspSiteElLabel" type="text" maxlength="60" value="${esc(ext.label || ext.type || '')}" /></label>
+                <label><span>X no lote (m)</span><input id="inspSiteElX" type="number" step="0.1" value="${Number(ext.x || 0).toFixed(2)}" /></label>
+                <label><span>Y no lote (m)</span><input id="inspSiteElY" type="number" step="0.1" value="${Number(ext.y || 0).toFixed(2)}" /></label>
+                <label><span>Largura (m)</span><input id="inspSiteElW" type="number" step="0.1" min="0.2" max="500" value="${Number(ext.width || 1).toFixed(2)}" /></label>
+                <label><span>Compr. (m)</span><input id="inspSiteElL" type="number" step="0.1" min="0.2" max="500" value="${Number(ext.length || 1).toFixed(2)}" /></label>
+                <label><span>Altura (m)</span><input id="inspSiteElH" type="number" step="0.05" min="0.02" max="20" value="${Number(ext.height || 0.1).toFixed(2)}" /></label>
+                <label><span>Rotação (°)</span><input id="inspSiteElRot" type="number" step="5" min="-360" max="360" value="${Number(ext.rotationDeg || 0).toFixed(0)}" /></label>
+                <label class="cad-span-2"><span>Material</span>${matSelect}</label>
+              </div>
+              <button id="btnInspDelSiteEl" type="button" class="mini-btn" style="margin-top:8px;width:100%;border-color:rgba(248,113,113,0.45);color:#fecaca;">Excluir Elemento</button>
+            `;
+            const applyExt = (patch) => {
+              try {
+                const cmd = CasaCommandManager.createUpdateSiteElementCommand(state.archModel, ext.id, patch, CasaArchModel);
+                commandManager.execute(cmd);
+                recompute(true);
+              } catch (err) {
+                showToast(err && err.message ? err.message : 'Erro ao atualizar elemento externo.', 'error');
+                renderInspector();
+              }
+            };
+            document.getElementById('inspSiteElLabel')?.addEventListener('change', (e) => applyExt({ label: (e.target.value || '').trim() || ext.type }));
+            document.getElementById('inspSiteElX')?.addEventListener('change', (e) => applyExt({ x: Number(e.target.value) || 0 }));
+            document.getElementById('inspSiteElY')?.addEventListener('change', (e) => applyExt({ y: Number(e.target.value) || 0 }));
+            document.getElementById('inspSiteElW')?.addEventListener('change', (e) => applyExt({ width: Math.max(0.2, Number(e.target.value) || ext.width) }));
+            document.getElementById('inspSiteElL')?.addEventListener('change', (e) => applyExt({ length: Math.max(0.2, Number(e.target.value) || ext.length) }));
+            document.getElementById('inspSiteElH')?.addEventListener('change', (e) => applyExt({ height: Math.max(0.02, Number(e.target.value) || 0.1) }));
+            document.getElementById('inspSiteElRot')?.addEventListener('change', (e) => applyExt({ rotationDeg: Number(e.target.value) || 0 }));
+            document.getElementById('inspSiteElMat')?.addEventListener('change', (e) => applyExt({ materialId: e.target.value || null }));
+            document.getElementById('btnInspDelSiteEl')?.addEventListener('click', () => {
+              const cmd = CasaCommandManager.createRemoveSiteElementCommand(state.archModel, ext.id);
+              commandManager.execute(cmd);
+              selectionManager.clear();
+              recompute(true);
+            });
+            return;
+          }
       }
       els.roomInspector.innerHTML = '<p class="muted">Entidade selecionada.</p>';
       return;
@@ -766,6 +1355,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
   }
 
   function renderStageStepper() {
+    if (state.projectMode === 'free_cad' || !state.budget || !state.budget.byStage) return;
     const st = CasaData.CONSTRUCTION_STAGES.find((s) => s.step === state.constructionStage) || CasaData.CONSTRUCTION_STAGES[9];
     els.stagePills.innerHTML = CasaData.CONSTRUCTION_STAGES.map(
       (s) => `<button class="stage-pill ${s.step === state.constructionStage ? 'active' : s.step < state.constructionStage ? 'done' : ''}" data-stage="${s.step}">${s.short}</button>`
@@ -958,6 +1548,26 @@ import { Renderer3D } from './renderer3d.js?v=29';
   }
 
   function renderEngineeringTab() {
+    if (state.projectMode === 'free_cad') {
+      SectionRenderer.renderArchEngineeringView(els.engineeringHost, state.archModel, state.projectQuantities, state, {
+        onInspectWall(wallId) {
+          const lvl = state.archModel && state.archModel.levels && state.archModel.levels[0];
+          if (!lvl || !selectionManager) return;
+          selectionManager.select({ entityType: 'wall', entityId: wallId, levelId: lvl.id }, false);
+          switchView('2d');
+          r2d.setState(state);
+          renderInspector();
+        },
+        onExportArchTakeoffCsv() {
+          const q = state.projectQuantities;
+          const rows = [['Etapa', 'Item', 'Unidade', 'Qtd bruta', 'Qtd compra', 'Peso (kg)']];
+          ((q && q.items) || []).forEach((it) => rows.push([it.stageLabel, it.name, it.commercialUnit || it.unit, it.grossQuantity, it.purchaseQuantity, it.estimatedWeightKg == null ? '' : it.estimatedWeightKg]));
+          const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
+          downloadBlob(`quantitativos-${slugName(state.activeProjectName)}.csv`, '\ufeff' + csv, 'text/csv;charset=utf-8');
+        },
+      });
+      return;
+    }
     SectionRenderer.renderEngineeringView(els.engineeringHost, state.layout, state.footings, state, {
       onChangeSoil(soilKey) {
         state.soilType = soilKey;
@@ -985,7 +1595,8 @@ import { Renderer3D } from './renderer3d.js?v=29';
   }
 
   function renderBudgetTab() {
-    SectionRenderer.renderBudgetView(els.budgetHost, state.budget, state, {
+    const isArch = state.projectMode === 'free_cad';
+    SectionRenderer.renderBudgetView(els.budgetHost, isArch ? (state.archBudget || CasaCostEngine.estimateProjectCost(null, componentRegistry, {})) : state.budget, state, {
       onChangeFinish(level) {
         pushHistory();
         state.finishLevel = level;
@@ -1026,12 +1637,12 @@ import { Renderer3D } from './renderer3d.js?v=29';
         recompute(true);
       },
       onExportCsv() {
-        const csv = CasaBudget.budgetToCsv(state.budget);
+        const csv = isArch ? CasaCostEngine.projectBudgetToCsv(state.archBudget) : CasaBudget.budgetToCsv(state.budget);
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'orcamento-casa-container.csv';
+        a.download = `orcamento-${slugName(state.activeProjectName)}.csv`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -1063,14 +1674,20 @@ import { Renderer3D } from './renderer3d.js?v=29';
     lot2d.setState(state);
     const svgHouse = els.canvas2dHost.querySelector('svg') ? els.canvas2dHost.querySelector('svg').outerHTML : '';
     const svgLot = els.lot2dHost.querySelector('svg') ? els.lot2dHost.querySelector('svg').outerHTML : '';
-    els.dossierContent.innerHTML = SectionRenderer.buildDossierHtml(state.layout, state.footings, state.budget, state, svgHouse, svgLot);
+    const archData = state.projectMode === 'free_cad'
+      ? { archModel: state.archModel, projectQuantities: state.projectQuantities, archBudget: state.archBudget }
+      : undefined;
+    els.dossierContent.innerHTML = SectionRenderer.buildDossierHtml(state.layout, state.footings, state.budget, state, svgHouse, svgLot, archData);
     els.dossierModal.classList.remove('hidden');
   }
 
   function switchView(view) {
+    if (view === 'lot' && state.projectMode === 'free_cad') view = '2d';
     state.activeView = view;
     const isDash = view === 'dashboard';
+    const isFullTable = view === 'section' || view === 'budget' || view === 'compras';
     document.body.classList.toggle('dashboard-active', isDash);
+    document.body.classList.toggle('full-width-view', !isDash && isFullTable);
     if (els.btnBackToProjects) els.btnBackToProjects.classList.toggle('hidden', isDash);
     if (els.viewDashboard) els.viewDashboard.classList.toggle('active', isDash);
 
@@ -1090,10 +1707,18 @@ import { Renderer3D } from './renderer3d.js?v=29';
       stopPlay();
       exitFirstPersonIfNeeded();
       if (els.tooltip3d) els.tooltip3d.classList.add('hidden');
+      document.querySelectorAll('.pop-3d').forEach((p) => p.classList.add('hidden'));
+      document.querySelectorAll('[data-pop-target]').forEach((b) => b.classList.remove('active'));
     }
+    if (typeof r3d.setActive === 'function') r3d.setActive(view === '3d');
     if (isDash) renderDashboard();
     if (view === 'lot') lot2d.setState(state);
-    if (view === '3d') r3d.setState(state);
+    if (view === '3d') {
+      r3d.setState(state);
+      if (state.projectMode === 'free_cad' && typeof r3d.frameProject === 'function') {
+        r3d.frameProject();
+      }
+    }
     if (view === 'section') renderEngineeringTab();
     if (view === 'budget') renderBudgetTab();
     if (view === 'compras') renderComprasTab();
@@ -1122,6 +1747,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
     renderModeBanner();
     renderStageStepper();
     updateCadParamsUI();
+    updateSiteParamsUI();
 
     r2d.setState(state);
     if (state.activeView === 'lot') lot2d.setState(state);
@@ -1165,11 +1791,78 @@ import { Renderer3D } from './renderer3d.js?v=29';
     if (btnDup) btnDup.disabled = !hasSel;
   }
 
+  function updateSiteParamsUI() {
+    if (!els.siteParamsPanel || state.projectMode !== 'free_cad' || !state.archModel) return;
+    const site = state.archModel.site;
+    const hasLot = Boolean(site && site.lot);
+    if (els.siteEmptyBox) els.siteEmptyBox.classList.toggle('hidden', hasLot);
+    if (els.siteActiveBox) els.siteActiveBox.classList.toggle('hidden', !hasLot);
+    if (els.btnRemoveSite) els.btnRemoveSite.classList.toggle('hidden', !hasLot);
+    if (!hasLot) return;
+
+    const lot = site.lot;
+    const pl = site.placement || { x: 0, y: 0, rotationDeg: 0 };
+    if (els.siteLotW && document.activeElement !== els.siteLotW) els.siteLotW.value = String(lot.width);
+    if (els.siteLotL && document.activeElement !== els.siteLotL) els.siteLotL.value = String(lot.length);
+    if (els.siteStreetOrient) els.siteStreetOrient.value = lot.streetOrientation || 'south';
+    if (els.sitePlaceX && document.activeElement !== els.sitePlaceX) els.sitePlaceX.value = String(pl.x);
+    if (els.sitePlaceY && document.activeElement !== els.sitePlaceY) els.sitePlaceY.value = String(pl.y);
+    if (els.sitePlaceRot && document.activeElement !== els.sitePlaceRot) els.sitePlaceRot.value = String(pl.rotationDeg);
+
+    if (els.siteSetbacksSummary && typeof CasaArchModel !== 'undefined') {
+      els.siteSetbacksSummary.innerHTML = '';
+      const sb = CasaArchModel.computeSetbacks(state.archModel);
+      if (sb && sb.hasGeometry) {
+        const line1 = document.createElement('div');
+        line1.textContent = `Recuos — Frente: ${sb.front.toFixed(2)}m • Fundos: ${sb.back.toFixed(2)}m`;
+        const line2 = document.createElement('div');
+        line2.textContent = `Esq.: ${sb.left.toFixed(2)}m • Dir.: ${sb.right.toFixed(2)}m`;
+        els.siteSetbacksSummary.appendChild(line1);
+        els.siteSetbacksSummary.appendChild(line2);
+        if (!sb.withinLot) {
+          const warn = document.createElement('div');
+          warn.style.color = '#f87171';
+          warn.style.fontWeight = '700';
+          warn.textContent = 'Atenção: construção ultrapassa os limites do lote.';
+          els.siteSetbacksSummary.appendChild(warn);
+        }
+      } else {
+        const p = document.createElement('div');
+        p.className = 'muted';
+        p.textContent = `Lote ${lot.width.toFixed(2)}×${lot.length.toFixed(2)} m (${(lot.width * lot.length).toFixed(2)} m²). Desenhe para calcular recuos.`;
+        els.siteSetbacksSummary.appendChild(p);
+      }
+    }
+
+    if (els.siteElementsList) {
+      els.siteElementsList.innerHTML = '';
+      for (const ext of site.elements || []) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;padding:3px 6px;background:var(--bg-elevated);border-radius:4px;';
+        const lbl = document.createElement('span');
+        lbl.textContent = `${ext.label} (${ext.width}×${ext.length}m)`;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'mini-btn';
+        rm.textContent = '×';
+        rm.title = 'Remover elemento externo';
+        rm.addEventListener('click', () => {
+          commandManager.execute(CasaCommandManager.createRemoveSiteElementCommand(state.archModel, ext.id));
+          recompute(true);
+        });
+        row.appendChild(lbl);
+        row.appendChild(rm);
+        els.siteElementsList.appendChild(row);
+      }
+    }
+  }
+
   function setCadTool(tool) {
     if (!tool) return;
     state.activeTool = tool;
     state.measureMode = tool === 'measure';
     updateCadParamsUI();
+    updateSiteParamsUI();
     renderAll();
   }
 
@@ -1211,13 +1904,134 @@ import { Renderer3D } from './renderer3d.js?v=29';
           r3d.setState(state);
         }
         r3d.setPreset(preset);
+        closePopovers3d();
       });
+    });
+
+    // Popovers exclusivos na toolbar 3D (apenas 1 aberto por vez)
+    function closePopovers3d(exceptId) {
+      document.querySelectorAll('.pop-3d').forEach((p) => {
+        if (!exceptId || p.id !== exceptId) p.classList.add('hidden');
+      });
+      document.querySelectorAll('[data-pop-target]').forEach((b) => {
+        const tid = b.getAttribute('data-pop-target');
+        const target = tid ? document.getElementById(tid) : null;
+        b.classList.toggle('active', Boolean(target && !target.classList.contains('hidden')));
+      });
+    }
+
+    document.querySelectorAll('[data-pop-target]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const tid = btn.getAttribute('data-pop-target');
+        const target = tid ? document.getElementById(tid) : null;
+        if (!target) return;
+        const willOpen = target.classList.contains('hidden');
+        closePopovers3d(willOpen ? tid : null);
+        if (willOpen) target.classList.remove('hidden');
+        btn.classList.toggle('active', willOpen);
+      });
+    });
+
+    if (els.canvas3d) {
+      els.canvas3d.addEventListener('pointerdown', () => closePopovers3d());
+    }
+
+    // Grupo 1: 7 Câmeras padrão + Enquadramento
+    document.querySelectorAll('[data-std-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        exitFirstPersonIfNeeded();
+        document.querySelectorAll('[data-std-cam], .preset-btn[data-preset]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (typeof r3d.setStandardCamera === 'function') {
+          r3d.setStandardCamera(btn.getAttribute('data-std-cam'));
+        }
+        closePopovers3d();
+      });
+    });
+
+    const frameProjFn = () => {
+      exitFirstPersonIfNeeded();
+      if (typeof r3d.frameProject === 'function') r3d.frameProject();
+      closePopovers3d();
+    };
+    document.getElementById('btnFrameProject3d')?.addEventListener('click', frameProjFn);
+    document.getElementById('btnQuickFrame3d')?.addEventListener('click', frameProjFn);
+    document.getElementById('btnFrameSelected3d')?.addEventListener('click', () => {
+      exitFirstPersonIfNeeded();
+      const primary = selectionManager ? selectionManager.getPrimary() : null;
+      const ok = primary && typeof r3d.frameEntity === 'function' ? r3d.frameEntity(primary.entityId) : false;
+      if (!ok && typeof r3d.frameProject === 'function') r3d.frameProject();
+      closePopovers3d();
+    });
+
+    // Grupo 2: Navegação Orbit / Pan / Zoom
+    const btnOrbit = document.getElementById('btnNavOrbit3d');
+    const btnPan = document.getElementById('btnNavPan3d');
+    btnOrbit?.addEventListener('click', () => {
+      exitFirstPersonIfNeeded();
+      if (typeof r3d.setNavMode === 'function') r3d.setNavMode('orbit');
+      btnOrbit.classList.add('active');
+      btnPan?.classList.remove('active');
+    });
+    btnPan?.addEventListener('click', () => {
+      exitFirstPersonIfNeeded();
+      if (typeof r3d.setNavMode === 'function') r3d.setNavMode('pan');
+      btnPan.classList.add('active');
+      btnOrbit?.classList.remove('active');
+    });
+
+    const zoom3dBy = (factor) => {
+      if (!r3d || r3d.fallback2D || !r3d.camera || !r3d.controls) return;
+      const offset = r3d.camera.position.clone().sub(r3d.controls.target);
+      const len = offset.length();
+      const nextLen = Math.max(r3d.controls.minDistance || 1.2, Math.min(r3d.controls.maxDistance || 72, len * factor));
+      offset.setLength(nextLen);
+      r3d.camera.position.copy(r3d.controls.target).add(offset);
+      r3d.controls.update();
+    };
+    document.getElementById('btnZoomIn3d')?.addEventListener('click', () => zoom3dBy(0.82));
+    document.getElementById('btnZoomOut3d')?.addEventListener('click', () => zoom3dBy(1.22));
+
+    // Grupo 3: Modos Completo / Estrutura
+    const btnFull = document.getElementById('btnModeFull3d');
+    const btnStruct = document.getElementById('btnModeStruct3d');
+    btnFull?.addEventListener('click', () => {
+      exitFirstPersonIfNeeded();
+      state.cutaway = false;
+      state.plumbingOnly = false;
+      state.electricalOnly = false;
+      els.btnToggleRoof.classList.remove('active');
+      els.btnPlumbingOnly?.classList.remove('active');
+      els.btnElectricalOnly?.classList.remove('active');
+      els.plumbingLegend3d?.classList.add('hidden');
+      els.electricalLegend3d?.classList.add('hidden');
+      btnFull.classList.add('active');
+      btnStruct?.classList.remove('active');
+      if (state.projectMode !== 'free_cad') state.constructionStage = 10;
+      r3d.setState(state);
+    });
+    btnStruct?.addEventListener('click', () => {
+      exitFirstPersonIfNeeded();
+      state.plumbingOnly = false;
+      state.electricalOnly = false;
+      state.cutaway = true;
+      els.btnToggleRoof.classList.add('active');
+      btnStruct.classList.add('active');
+      btnFull?.classList.remove('active');
+      if (state.projectMode !== 'free_cad') state.constructionStage = 4;
+      r3d.setState(state);
+    });
+
+    document.getElementById('btnNight3dSync')?.addEventListener('click', () => {
+      state.nightMode = !state.nightMode;
+      savePersisted();
+      renderAll();
     });
 
     els.btnToggleRoof.addEventListener('click', () => {
       state.cutaway = !state.cutaway;
       els.btnToggleRoof.classList.toggle('active', state.cutaway);
-      els.btnToggleRoof.textContent = state.cutaway ? 'Mostrar Telhado' : 'Cortar Telhado';
       r3d.setState(state);
     });
 
@@ -1382,19 +2196,92 @@ import { Renderer3D } from './renderer3d.js?v=29';
     if (els.btnBackToProjects) {
       els.btnBackToProjects.addEventListener('click', async () => {
         await flushPendingSave();
+        state.activeProjectId = null;
+        pendingSaveProjectId = null;
+        pendingSavePayload = null;
         switchView('dashboard');
       });
     }
-    if (els.btnDashNewTemplate) {
-      els.btnDashNewTemplate.addEventListener('click', async () => {
-        await createProjectFromTemplate();
+    if (els.btnDashNewEmpty) {
+      els.btnDashNewEmpty.addEventListener('click', () => openCreateProjectModal('empty'));
+    }
+    if (els.btnDashNewFromTemplate) {
+      els.btnDashNewFromTemplate.addEventListener('click', () => openCreateProjectModal('template'));
+    }
+    if (els.btnCloseCreateModal) els.btnCloseCreateModal.addEventListener('click', closeCreateProjectModal);
+    if (els.btnCancelCreateProj) els.btnCancelCreateProj.addEventListener('click', closeCreateProjectModal);
+    if (els.btnCreateModeEmpty) els.btnCreateModeEmpty.addEventListener('click', () => setCreateModalMode('empty'));
+    if (els.btnCreateModeTemplate) els.btnCreateModeTemplate.addEventListener('click', () => setCreateModalMode('template'));
+    if (els.createUseSiteCheckbox) {
+      els.createUseSiteCheckbox.addEventListener('change', () => syncCreateSiteFieldsVisibility());
+    }
+    if (els.projectCreateForm) {
+      els.projectCreateForm.addEventListener('submit', handleCreateProjectSubmit);
+    }
+    if (els.btnEnableSite) {
+      els.btnEnableSite.addEventListener('click', () => {
+        if (!state.archModel || typeof CasaCommandManager === 'undefined') return;
+        const w = Number(els.siteInitW ? els.siteInitW.value : NaN);
+        const l = Number(els.siteInitL ? els.siteInitL.value : NaN);
+        if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(l) || l <= 0) {
+          showToast('Informe largura e comprimento positivos para o terreno.', 'warn');
+          return;
+        }
+        commandManager.execute(CasaCommandManager.createSetSiteCommand(state.archModel, {
+          lot: { width: w, length: l, streetOrientation: 'south' },
+          placement: { x: 0, y: 0, rotationDeg: 0 },
+        }));
+        r2d.resetView();
+        recompute(true);
       });
     }
-    if (els.btnDashNewGeneric) {
-      els.btnDashNewGeneric.addEventListener('click', async () => {
-        await createGenericProjectInDashboard();
+    if (els.btnRemoveSite) {
+      els.btnRemoveSite.addEventListener('click', async () => {
+        if (!state.archModel || !state.archModel.site) return;
+        const ok = await showConfirmDialog({
+          title: 'Remover terreno',
+          message: 'Remover o terreno e os elementos externos vinculados deste projeto?',
+          confirmText: 'Remover',
+        });
+        if (!ok) return;
+        commandManager.execute(CasaCommandManager.createSetSiteCommand(state.archModel, null));
+        recompute(true);
+        showToast('Terreno removido do projeto.');
       });
     }
+    if (els.btnApplySite) {
+      els.btnApplySite.addEventListener('click', () => {
+        if (!state.archModel || !state.archModel.site) return;
+        const w = Number(els.siteLotW ? els.siteLotW.value : NaN);
+        const l = Number(els.siteLotL ? els.siteLotL.value : NaN);
+        const orient = els.siteStreetOrient ? els.siteStreetOrient.value : 'south';
+        const px = Number(els.sitePlaceX ? els.sitePlaceX.value : 0);
+        const py = Number(els.sitePlaceY ? els.sitePlaceY.value : 0);
+        const prot = Number(els.sitePlaceRot ? els.sitePlaceRot.value : 0);
+        if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(l) || l <= 0 || ![px, py, prot].every(Number.isFinite)) {
+          showToast('Valores de terreno ou posição inválidos.', 'warn');
+          return;
+        }
+        commandManager.runTransaction([
+          CasaCommandManager.createUpdateSiteLotCommand(state.archModel, { width: w, length: l, streetOrientation: orient }),
+          CasaCommandManager.createSetPlacementCommand(state.archModel, { x: px, y: py, rotationDeg: prot }),
+        ], { description: 'Atualizar terreno e implantação' });
+        recompute(true);
+      });
+    }
+    const addQuickExt = (type, label, w, l, mat) => {
+      if (!state.archModel || !state.archModel.site) return;
+      const lot = state.archModel.site.lot;
+      const x = Math.max(0, Number(((lot.width - w) / 2).toFixed(2)));
+      const y = Math.max(0, Number((lot.length - l - 0.5).toFixed(2)));
+      commandManager.execute(CasaCommandManager.createAddSiteElementCommand(state.archModel, {
+        type, label, x, y, width: w, length: l, materialId: mat,
+      }));
+      recompute(true);
+    };
+    if (els.btnAddExtSidewalk) els.btnAddExtSidewalk.addEventListener('click', () => addQuickExt('sidewalk', 'Calçada', 2.0, 4.0, 'concreto-aparente'));
+    if (els.btnAddExtGarage) els.btnAddExtGarage.addEventListener('click', () => addQuickExt('garage', 'Garagem', 5.5, 6.0, 'metal-pintado'));
+    if (els.btnAddExtGarden) els.btnAddExtGarden.addEventListener('click', () => addQuickExt('garden', 'Jardim', 3.0, 3.0, 'grama'));
 
     els.inpLoadJson.addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
@@ -1402,7 +2289,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
       if (typeof CasaSecurity !== 'undefined' && file.size > CasaSecurity.MAX_IMPORT_BYTES) {
         const msg = `Arquivo muito grande (${(file.size / (1024 * 1024)).toFixed(2)} MB). Limite máximo: ${(CasaSecurity.MAX_IMPORT_BYTES / (1024 * 1024)).toFixed(1)} MB.`;
         showDashboardFeedback(msg, 'error');
-        if (state.activeView !== 'dashboard') alert(msg);
+        if (state.activeView !== 'dashboard') showToast(msg, 'error');
         els.inpLoadJson.value = '';
         return;
       }
@@ -1429,7 +2316,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
         } catch (err) {
           const msg = 'Erro ao importar JSON: ' + (err && err.message ? err.message : 'arquivo inválido');
           showDashboardFeedback(msg, 'error');
-          if (state.activeView !== 'dashboard') alert(msg);
+          if (state.activeView !== 'dashboard') showToast(msg, 'error');
         }
       };
       reader.readAsText(file);
@@ -1569,7 +2456,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
         const lvl = state.archModel.levels[0];
         const candidates = CasaArchModel.detectClosedRoomsFromWalls(lvl);
         if (candidates.length === 0) {
-          alert('Nenhum novo contorno fechado formado por paredes conectadas foi detectado.');
+          showToast('Nenhum novo contorno fechado formado por paredes conectadas foi detectado.', 'warn');
           return;
         }
         const cmds = candidates.map((c, idx) =>
@@ -1587,6 +2474,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
       selectionManager.subscribe(() => {
         renderInspector();
         updateCadParamsUI();
+    updateSiteParamsUI();
       });
     }
 
@@ -1648,7 +2536,10 @@ import { Renderer3D } from './renderer3d.js?v=29';
   async function initComprasDb() {
     try {
       await CasaCompras.ComprasDB.init();
-      Object.assign(comprasEstado, CasaCompras.ComprasDB.memory);
+      // Banco legado global só alimenta projetos v14 sem checklist próprio
+      if (state.projectMode !== 'free_cad' && !Object.keys(comprasEstado).length) {
+        Object.assign(comprasEstado, CasaCompras.ComprasDB.memory);
+      }
       if (state.activeView === 'compras') renderComprasTab();
     } catch (_) {
       /* segue sem persistência */
@@ -1714,7 +2605,10 @@ import { Renderer3D } from './renderer3d.js?v=29';
   async function comprasSalvar(id, patch) {
     const rec = Object.assign({ id }, comprasEstado[id] || {}, patch);
     comprasEstado[id] = rec;
-    try { await CasaCompras.ComprasDB.put(rec); } catch (_) {}
+    if (state.projectMode !== 'free_cad') {
+      try { await CasaCompras.ComprasDB.put(rec); } catch (_) {}
+    }
+    savePersisted();
     renderComprasTab();
   }
 
@@ -1731,7 +2625,25 @@ import { Renderer3D } from './renderer3d.js?v=29';
   }
 
   function renderComprasTab() {
-    if (!els.comprasHost || !state.layout || !state.footings) return;
+    if (!els.comprasHost) return;
+    if (state.projectMode === 'free_cad') {
+      const categorias = CasaCompras.buildProjectComprasCatalog(state.projectQuantities, state.archBudget, comprasEstado);
+      const ctxA = { categorias, estado: comprasEstado, dbLabel: 'Persistência: dentro do projeto (isolada por projeto)' };
+      CasaCompras.renderComprasView(els.comprasHost, ctxA, {
+        onStatus: (id, status, date) => comprasSalvar(id, { status, doneAt: date || '' }),
+        onField: (id, patch) => comprasSalvar(id, patch),
+        onExportCsv: () => downloadBlob(`compras-${slugName(state.activeProjectName)}.csv`, '\ufeff' + CasaCompras.comprasToCsv(categorias), 'text/csv;charset=utf-8'),
+        onExportJson: () => downloadBlob(`checklist-${slugName(state.activeProjectName)}.json`, JSON.stringify({ app: 'garcad', versao: 1, exportado: new Date().toISOString(), itens: comprasEstado }, null, 2), 'application/json'),
+        onImportJson: () => showToast('Importe o checklist pelo .JSON do projeto (Arquivo ▾).', 'warn'),
+        onReset: () => {
+          Object.keys(comprasEstado).forEach((k) => delete comprasEstado[k]);
+          savePersisted();
+          renderComprasTab();
+        },
+      });
+      return;
+    }
+    if (!state.layout || !state.footings) return;
     const ctx = comprasCtx();
     const categorias = buildCategoriasCompras(ctx);
     ctx.categorias = categorias;
@@ -1764,13 +2676,18 @@ import { Renderer3D } from './renderer3d.js?v=29';
             }
             renderComprasTab();
           } catch (_) {
-            alert('Arquivo de backup inválido.');
+            showToast('Arquivo de backup inválido.', 'error');
           }
         });
         inp.click();
       },
       onReset: async () => {
-        if (!confirm('Limpar todo o checklist de compras? (quantidades e preços da base continuam)')) return;
+        const ok = await showConfirmDialog({
+          title: 'Limpar checklist de compras',
+          message: 'Limpar todo o checklist de compras? (As quantidades e preços da base continuam.)',
+          confirmText: 'Limpar',
+        });
+        if (!ok) return;
         Object.keys(comprasEstado).forEach((k) => delete comprasEstado[k]);
         await CasaCompras.ComprasDB.clear();
         renderComprasTab();
@@ -1794,53 +2711,168 @@ import { Renderer3D } from './renderer3d.js?v=29';
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 120 76');
-    const cfg = (project.data && project.data.config) || CasaData.DEFAULT_CONFIG;
-    const pal = (project.data && project.data.palette) || PALETTE_DEFAULT;
-
-    const addRect = (x, y, w, h, fill, stroke) => {
-      const r = document.createElementNS(ns, 'rect');
-      r.setAttribute('x', String(x));
-      r.setAttribute('y', String(y));
-      r.setAttribute('width', String(w));
-      r.setAttribute('height', String(h));
-      r.setAttribute('fill', fill);
-      if (stroke) {
-        r.setAttribute('stroke', stroke);
-        r.setAttribute('stroke-width', '0.8');
-      }
-      r.setAttribute('rx', '1');
-      svg.appendChild(r);
+    const mk = (tag, attrs) => {
+      const node = document.createElementNS(ns, tag);
+      Object.keys(attrs).forEach((k) => node.setAttribute(k, String(attrs[k])));
+      svg.appendChild(node);
+      return node;
     };
 
-    // Fundo lote esquemático
-    addRect(4, 4, 112, 68, '#111822', '#2b3748');
-    // Container esquerdo (12.19 x 2.44 -> escala ~6 px/m)
-    addRect(14, 14, 73, 14.5, pal.container || '#cdc1a8', '#0f141b');
-    // Módulo central Steel Frame
-    addRect(28, 28.5, 30, 21, pal.paredeSF || '#e9e6df', '#38bdf8');
-    // Container direito
-    addRect(14, 49.5, 73, 14.5, pal.container || '#cdc1a8', '#0f141b');
-    // Varanda frontal
-    addRect(87, 14, 15, 50, '#7c5c3e', '#d97706');
-    // Divisórias internas proporcionais
+    // Fundo escuro comum do card
+    mk('rect', { x: 4, y: 4, width: 112, height: 68, fill: '#111822', stroke: '#2b3748', 'stroke-width': 0.8, rx: 1.5 });
+
+    const data = (project && project.data) || {};
+    if (data.projectMode === 'free_cad') {
+      // Grade sutil no fundo
+      for (let gx = 16; gx < 112; gx += 12) {
+        mk('line', { x1: gx, y1: 6, x2: gx, y2: 70, stroke: 'rgba(148,163,184,0.09)', 'stroke-width': 0.5 });
+      }
+      for (let gy = 14; gy < 70; gy += 12) {
+        mk('line', { x1: 6, y1: gy, x2: 114, y2: gy, stroke: 'rgba(148,163,184,0.09)', 'stroke-width': 0.5 });
+      }
+
+      const arch = data.archModel;
+      const lvl0 = arch && arch.levels && arch.levels[0] && arch.levels[0].entities;
+      const walls = (lvl0 && lvl0.walls) || [];
+      const rooms = (lvl0 && lvl0.rooms) || [];
+      const site = arch && arch.site;
+      const hasLot = Boolean(site && site.lot && Number(site.lot.width) > 0 && Number(site.lot.length) > 0);
+
+      if (!walls.length && !rooms.length && !hasLot) {
+        // Projeto vazio: apenas eixos sutis de origem (0,0), zero containers
+        mk('line', { x1: 54, y1: 38, x2: 66, y2: 38, stroke: 'rgba(56,189,248,0.45)', 'stroke-width': 0.9 });
+        mk('line', { x1: 60, y1: 32, x2: 60, y2: 44, stroke: 'rgba(56,189,248,0.45)', 'stroke-width': 0.9 });
+        mk('circle', { cx: 60, cy: 38, r: 2, fill: 'rgba(56,189,248,0.75)' });
+        return svg;
+      }
+
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const expand = (x, y) => {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      };
+      const place = (site && site.placement) || { x: 0, y: 0, rotationDeg: 0 };
+      const rad = ((Number(place.rotationDeg) || 0) * Math.PI) / 180;
+      const cosR = Math.cos(rad);
+      const sinR = Math.sin(rad);
+      const toWorld = (pt) => hasLot
+        ? { x: (Number(place.x) || 0) + pt.x * cosR - pt.y * sinR, y: (Number(place.y) || 0) + pt.x * sinR + pt.y * cosR }
+        : { x: pt.x, y: pt.y };
+
+      if (hasLot) {
+        expand(0, 0);
+        expand(Number(site.lot.width), Number(site.lot.length));
+        (site.elements || []).forEach((el) => {
+          expand(Number(el.x) || 0, Number(el.y) || 0);
+          expand((Number(el.x) || 0) + (Number(el.width) || 1), (Number(el.y) || 0) + (Number(el.length) || 1));
+        });
+      }
+      walls.forEach((w) => {
+        const s = toWorld(w.start);
+        const e = toWorld(w.end);
+        expand(s.x, s.y);
+        expand(e.x, e.y);
+      });
+      rooms.forEach((r) => (r.boundary || []).forEach((p) => { const tp = toWorld(p); expand(tp.x, tp.y); }));
+
+      const spanW = Math.max(1, maxX - minX);
+      const spanH = Math.max(1, maxY - minY);
+      const scale = Math.min(100 / spanW, 56 / spanH);
+      const ox = 60 - ((minX + maxX) / 2) * scale;
+      const oy = 38 - ((minY + maxY) / 2) * scale;
+      const tx = (x) => (ox + x * scale).toFixed(2);
+      const ty = (y) => (oy + y * scale).toFixed(2);
+
+      if (hasLot) {
+        mk('rect', {
+          x: tx(0), y: ty(0),
+          width: (Number(site.lot.width) * scale).toFixed(2),
+          height: (Number(site.lot.length) * scale).toFixed(2),
+          fill: 'rgba(52, 211, 153, 0.08)', stroke: '#34d399', 'stroke-width': 0.7,
+        });
+        (site.elements || []).forEach((el) => {
+          mk('rect', {
+            x: tx(Number(el.x) || 0), y: ty(Number(el.y) || 0),
+            width: Math.max(1.5, (Number(el.width) || 1) * scale).toFixed(2),
+            height: Math.max(1.5, (Number(el.length) || 1) * scale).toFixed(2),
+            fill: 'rgba(148, 163, 184, 0.25)', stroke: 'rgba(148, 163, 184, 0.55)', 'stroke-width': 0.5,
+          });
+        });
+      }
+
+      rooms.forEach((r) => {
+        if (!Array.isArray(r.boundary) || r.boundary.length < 3) return;
+        const pts = r.boundary.map((p) => {
+          const wp = toWorld(p);
+          return `${tx(wp.x)},${ty(wp.y)}`;
+        }).join(' ');
+        mk('polygon', {
+          points: pts,
+          fill: r.isExternal ? 'rgba(217, 119, 6, 0.25)' : 'rgba(56, 189, 248, 0.16)',
+          stroke: 'rgba(148, 163, 184, 0.4)',
+          'stroke-width': 0.4,
+        });
+      });
+
+      walls.forEach((w) => {
+        const s = toWorld(w.start);
+        const e = toWorld(w.end);
+        mk('line', {
+          x1: tx(s.x), y1: ty(s.y), x2: tx(e.x), y2: ty(e.y),
+          stroke: '#e2e8f0', 'stroke-width': Math.max(0.9, (Number(w.thickness) || 0.15) * scale * 0.6).toFixed(2),
+          'stroke-linecap': 'round',
+        });
+      });
+      return svg;
+    }
+
+    // Modo parametric_v14: diagrama esquemático da Casa Container
+    const cfg = data.config || CasaData.DEFAULT_CONFIG;
+    const pal = data.palette || PALETTE_DEFAULT;
+    mk('rect', { x: 14, y: 14, width: 73, height: 14.5, fill: pal.container || '#cdc1a8', stroke: '#0f141b', 'stroke-width': 0.8, rx: 1 });
+    mk('rect', { x: 28, y: 28.5, width: 30, height: 21, fill: pal.paredeSF || '#e9e6df', stroke: '#38bdf8', 'stroke-width': 0.8, rx: 1 });
+    mk('rect', { x: 14, y: 49.5, width: 73, height: 14.5, fill: pal.container || '#cdc1a8', stroke: '#0f141b', 'stroke-width': 0.8, rx: 1 });
+    mk('rect', { x: 87, y: 14, width: 15, height: 50, fill: '#7c5c3e', stroke: '#d97706', 'stroke-width': 0.8, rx: 1 });
     const lQ = Math.max(2, Number(cfg.leftQuartoLen) || 3.5) * 6;
     const lC = Math.max(1.5, Number(cfg.leftClosetLen) || 2.0) * 6;
-    addRect(87 - lQ, 14, 0.8, 14.5, '#1e2733');
-    addRect(87 - lQ - lC, 14, 0.8, 14.5, '#1e2733');
+    mk('rect', { x: 87 - lQ, y: 14, width: 0.8, height: 14.5, fill: '#1e2733' });
+    mk('rect', { x: 87 - lQ - lC, y: 14, width: 0.8, height: 14.5, fill: '#1e2733' });
     return svg;
   }
 
   function applyProjectData(data) {
     const d = data || {};
-    state.config = CasaData.clampConfig(d.config || CasaData.DEFAULT_CONFIG);
+    const isFree = d.projectMode === 'free_cad';
+    state.projectMode = isFree ? 'free_cad' : 'parametric_v14';
+    state.projectQuantities = null;
+    state.archBudget = null;
+    state.xrayAssemblyWallId = null;
+    openInspectorComps.clear();
+
+    if (isFree) {
+      state.config = null;
+      state.layout = null;
+      state.footings = null;
+      state.budget = null;
+      state.archModel = d.archModel
+        ? JSON.parse(JSON.stringify(d.archModel))
+        : (typeof CasaArchModel !== 'undefined' ? CasaArchModel.createGenericProject({ name: state.activeProjectName || 'Novo projeto' }) : null);
+    } else {
+      state.config = CasaData.clampConfig(d.config || CasaData.DEFAULT_CONFIG);
+      state.archModel = null;
+    }
+
     state.soilType = d.soilType && CasaData.SOIL_TYPES[d.soilType] ? d.soilType : 'medio';
     state.floorSystem = d.floorSystem && CasaData.FLOOR_SYSTEMS[d.floorSystem] ? d.floorSystem : 'painel_wall';
     state.finishLevel = d.finishLevel && CasaBudget.FINISH_MULTIPLIERS[d.finishLevel] ? d.finishLevel : 'medio';
-    state.budgetOptions = Object.assign({
-      includeWalls: true, includeGarage: true, includeLabor: true, includeFurniture: true, includeAutomation: true,
-    }, d.budgetOptions || {});
+    state.budgetOptions = isFree
+      ? Object.assign({ includeSite: true, includeFurniture: true, includeLabor: true }, d.budgetOptions || {})
+      : Object.assign({ includeWalls: true, includeGarage: true, includeLabor: true, includeFurniture: true, includeAutomation: true }, d.budgetOptions || {});
     state.customPrices = Object.assign({}, d.customPrices || {});
-    migratePriceBase(d.priceBaseVersion);
+    if (!isFree) migratePriceBase(d.priceBaseVersion);
     state.constructionStage = Math.max(1, Math.min(10, Number(d.constructionStage) || 10));
     state.nightMode = Boolean(d.nightMode);
     state.stageStatus = Object.assign({}, d.stageStatus || {});
@@ -1849,71 +2881,300 @@ import { Renderer3D } from './renderer3d.js?v=29';
     state.solarHour = typeof d.solarHour === 'number' ? d.solarHour : 10.5;
     state.northDeg = typeof d.northDeg === 'number' ? d.northDeg : 0;
     state.palette = Object.assign({}, PALETTE_DEFAULT, d.palette || {});
-    state.customFurniture = Boolean(d.customFurniture && Array.isArray(d.furniture));
+    state.customFurniture = Boolean(!isFree && d.customFurniture && Array.isArray(d.furniture));
     state.furniture = state.customFurniture ? JSON.parse(JSON.stringify(d.furniture)) : [];
-    state.projectMode = d.projectMode === 'free_cad' ? 'free_cad' : 'parametric_v14';
-    state.archModel = d.projectMode === 'free_cad' && d.archModel ? JSON.parse(JSON.stringify(d.archModel)) : null;
+
     if (selectionManager) selectionManager.clear();
+    Object.keys(comprasEstado).forEach((k) => delete comprasEstado[k]);
+    if (d.compras && d.compras.items && typeof d.compras.items === 'object') {
+      Object.assign(comprasEstado, JSON.parse(JSON.stringify(d.compras.items)));
+    }
+    if (isFree && r2d) {
+      r2d.archModel = state.archModel;
+      r2d.resetView();
+    }
+    if (r3d) {
+      r3d.xrayAssemblyWallId = null;
+    }
     if (commandManager) commandManager.clear();
     pendingBeforeSnapshot = null;
     updateHistoryButtons();
     renderPalettePanel();
     applyPaletteTo3D();
     updateSolarUi();
-    recompute(true);
+    recompute(true, { skipSave: true });
   }
 
   async function openProjectInEditor(projectId) {
     if (!projectStorage) return;
-    const proj = await projectStorage.getProject(projectId);
-    if (!proj) {
-      showDashboardFeedback('Projeto não encontrado.', 'error');
+    if (typeof projectId !== 'string' || !projectId.trim()) {
+      showDashboardFeedback('ID de projeto inválido.', 'error');
       return;
     }
+    await flushPendingSave();
+    const proj = await projectStorage.getProject(projectId);
+    if (!proj || proj.id !== projectId) {
+      showDashboardFeedback(`Projeto não encontrado (${projectId}).`, 'error');
+      showToast('Projeto não encontrado ou pertence a outro perfil.', 'error');
+      return;
+    }
+    const activeOwnerId = typeof projectStorage.getActiveOwnerId === 'function'
+      ? await projectStorage.getActiveOwnerId()
+      : null;
+    if (activeOwnerId && proj.ownerId && proj.ownerId !== activeOwnerId) {
+      showDashboardFeedback('Projeto pertence a outro perfil de usuário.', 'error');
+      return;
+    }
+    if (saveProjectTimer) {
+      clearTimeout(saveProjectTimer);
+      saveProjectTimer = null;
+    }
+    pendingSaveProjectId = null;
+    pendingSavePayload = null;
+
     state.activeProjectId = proj.id;
     state.activeProjectName = proj.name;
     if (els.activeProjectName) els.activeProjectName.textContent = proj.name;
     await projectStorage.setActiveProjectId(proj.id);
     applyProjectData(proj.data);
+    if (window.innerWidth <= 960 && els.sidebar) {
+      els.sidebar.classList.add('collapsed');
+    }
     setSaveStatus('Salvo', false);
     switchView('2d');
   }
 
-  async function createProjectFromTemplate() {
-    if (!projectStorage) return;
-    let templateData = null;
-    try {
-      const resp = await fetch('./templates/casa-container-v14-original.json', { cache: 'no-store' });
-      if (resp.ok) {
-        const raw = await resp.text();
-        const v = typeof CasaSecurity !== 'undefined' ? CasaSecurity.validateProjectPayload(raw, { CasaData }) : null;
-        if (v && v.ok) templateData = v.project.data;
-      }
-    } catch (_) {}
+  const componentRegistry = typeof CasaComponentRegistry !== 'undefined'
+    ? new CasaComponentRegistry.ComponentRegistry()
+    : null;
+  const assemblyEngine = typeof CasaAssemblyEngine !== 'undefined'
+    ? new CasaAssemblyEngine.AssemblyEngine({ componentRegistry })
+    : null;
 
-    const list = await projectStorage.listProjects();
-    const num = list.length + 1;
-    const created = await projectStorage.createProject({
-      name: `Casa Container ${num}`,
-      constructionSystem: 'container_steel_frame',
-      data: templateData,
-    });
-    await openProjectInEditor(created.id);
+  const templateRegistry = typeof CasaTemplateRegistry !== 'undefined'
+    ? new CasaTemplateRegistry.TemplateRegistry()
+    : null;
+
+  let createModalState = {
+    mode: 'template', // 'empty' | 'template'
+    selectedTemplateId: 'minha-casa-container',
+  };
+
+  function showCreateError(msg) {
+    if (!els.createProjError) return;
+    if (!msg) {
+      els.createProjError.textContent = '';
+      els.createProjError.classList.add('hidden');
+      return;
+    }
+    els.createProjError.textContent = msg;
+    els.createProjError.classList.remove('hidden');
   }
 
-  async function createGenericProjectInDashboard() {
-    if (!projectStorage || typeof CasaArchModel === 'undefined') return;
-    const archModel = CasaArchModel.createGenericProject({
-      name: 'Novo projeto',
-    });
+  function syncCreateSiteFieldsVisibility() {
+    const isTemplate = createModalState.mode === 'template';
+    const useSite = isTemplate || Boolean(els.createUseSiteCheckbox && els.createUseSiteCheckbox.checked);
+    if (els.createUseSiteToggle) els.createUseSiteToggle.classList.toggle('hidden', isTemplate);
+    if (els.createLotFields) els.createLotFields.classList.toggle('hidden', !useSite);
+    if (els.createStreetField) els.createStreetField.classList.toggle('hidden', !useSite);
+  }
+
+  function applyTemplateDefaultsToForm(tplId) {
+    if (!templateRegistry) return;
+    const tpl = templateRegistry.get(tplId);
+    if (!tpl) return;
+    const rec = tpl.recommendedConfig || {};
+    if (els.createProjName) els.createProjName.value = tpl.name;
+    if (els.createProjUnits) els.createProjUnits.value = rec.units === 'cm' ? 'cm' : 'm';
+    if (els.createStreetOrient) els.createStreetOrient.value = rec.streetOrientation || 'south';
+    if (els.createLotWidth) els.createLotWidth.value = rec.suggestedLot ? String(rec.suggestedLot.width) : '';
+    if (els.createLotLength) els.createLotLength.value = rec.suggestedLot ? String(rec.suggestedLot.length) : '';
+    if (els.createPlaceX) els.createPlaceX.value = rec.suggestedPlacement ? String(rec.suggestedPlacement.x) : '0';
+    if (els.createPlaceY) els.createPlaceY.value = rec.suggestedPlacement ? String(rec.suggestedPlacement.y) : '0';
+    if (els.createPlaceRot) els.createPlaceRot.value = rec.suggestedPlacement ? String(rec.suggestedPlacement.rotationDeg) : '0';
+  }
+
+  function renderTemplateGallery() {
+    if (!els.templateGallery || !templateRegistry) return;
+    els.templateGallery.innerHTML = '';
+    const list = templateRegistry.list();
+    if (!list.some((t) => t.id === createModalState.selectedTemplateId) && list[0]) {
+      createModalState.selectedTemplateId = list[0].id;
+    }
+
+    for (const tpl of list) {
+      const card = document.createElement('div');
+      card.className = 'template-card' + (tpl.id === createModalState.selectedTemplateId ? ' selected' : '');
+      card.setAttribute('data-template-id', tpl.id);
+
+      const thumb = document.createElement('div');
+      thumb.className = 'template-thumb';
+      if (tpl.previewSvg) {
+        const parsedSvg = new DOMParser().parseFromString(tpl.previewSvg, 'image/svg+xml').documentElement;
+        if (parsedSvg && parsedSvg.nodeName.toLowerCase() === 'svg') {
+          thumb.appendChild(document.importNode(parsedSvg, true));
+        }
+      }
+      card.appendChild(thumb);
+
+      const metaRow = document.createElement('div');
+      metaRow.className = 'template-meta-row';
+      const badge = document.createElement('span');
+      badge.className = 'template-badge';
+      badge.textContent = tpl.category;
+      const ver = document.createElement('span');
+      ver.textContent = `v${tpl.version}`;
+      metaRow.appendChild(badge);
+      metaRow.appendChild(ver);
+      card.appendChild(metaRow);
+
+      const title = document.createElement('strong');
+      title.textContent = tpl.name;
+      card.appendChild(title);
+
+      const desc = document.createElement('p');
+      desc.className = 'muted';
+      desc.style.fontSize = '11.5px';
+      desc.textContent = tpl.description;
+      card.appendChild(desc);
+
+      if (Array.isArray(tpl.highlights) && tpl.highlights.length > 0) {
+        const hl = document.createElement('div');
+        hl.className = 'template-highlights';
+        for (const h of tpl.highlights) {
+          const tag = document.createElement('span');
+          tag.textContent = h;
+          hl.appendChild(tag);
+        }
+        card.appendChild(hl);
+      }
+
+      const selBtn = document.createElement('button');
+      selBtn.type = 'button';
+      selBtn.className = tpl.id === createModalState.selectedTemplateId ? 'tool-btn active' : 'tool-btn';
+      selBtn.textContent = tpl.id === createModalState.selectedTemplateId ? 'Selecionado' : 'Selecionar';
+      card.appendChild(selBtn);
+
+      card.addEventListener('click', () => {
+        createModalState.selectedTemplateId = tpl.id;
+        renderTemplateGallery();
+        applyTemplateDefaultsToForm(tpl.id);
+      });
+
+      els.templateGallery.appendChild(card);
+    }
+  }
+
+  function setCreateModalMode(mode) {
+    createModalState.mode = mode === 'empty' ? 'empty' : 'template';
+    const isTpl = createModalState.mode === 'template';
+    if (els.btnCreateModeEmpty) els.btnCreateModeEmpty.classList.toggle('active', !isTpl);
+    if (els.btnCreateModeTemplate) els.btnCreateModeTemplate.classList.toggle('active', isTpl);
+    if (els.templateGallerySection) els.templateGallerySection.classList.toggle('hidden', !isTpl);
+    showCreateError('');
+
+    if (isTpl) {
+      renderTemplateGallery();
+      applyTemplateDefaultsToForm(createModalState.selectedTemplateId);
+    } else {
+      if (els.createProjName) els.createProjName.value = 'Novo projeto';
+      if (els.createProjUnits) els.createProjUnits.value = 'm';
+      if (els.createUseSiteCheckbox) els.createUseSiteCheckbox.checked = false;
+      if (els.createLotWidth) els.createLotWidth.value = '';
+      if (els.createLotLength) els.createLotLength.value = '';
+      if (els.createPlaceX) els.createPlaceX.value = '0';
+      if (els.createPlaceY) els.createPlaceY.value = '0';
+      if (els.createPlaceRot) els.createPlaceRot.value = '0';
+    }
+    syncCreateSiteFieldsVisibility();
+  }
+
+  function openCreateProjectModal(initialMode = 'template') {
+    if (!els.projectCreateModal) return;
+    setCreateModalMode(initialMode);
+    els.projectCreateModal.classList.remove('hidden');
+  }
+
+  function closeCreateProjectModal() {
+    if (els.projectCreateModal) els.projectCreateModal.classList.add('hidden');
+    showCreateError('');
+  }
+
+  async function handleCreateProjectSubmit(e) {
+    e.preventDefault();
+    if (!projectStorage || !templateRegistry) return;
+
+    const rawName = els.createProjName ? els.createProjName.value.trim() : '';
+    if (!rawName) {
+      showCreateError('Informe um nome para o projeto.');
+      return;
+    }
+    const safeName = typeof CasaSecurity !== 'undefined' ? CasaSecurity.sanitizeText(rawName, 80) : rawName;
+    const units = els.createProjUnits && els.createProjUnits.value === 'cm' ? 'cm' : 'm';
+    const isTemplate = createModalState.mode === 'template';
+    const useSite = isTemplate || Boolean(els.createUseSiteCheckbox && els.createUseSiteCheckbox.checked);
+
+    let lotWidth = null;
+    let lotLength = null;
+    let streetOrientation = 'south';
+    let placement = { x: 0, y: 0, rotationDeg: 0 };
+
+    if (useSite) {
+      lotWidth = Number(els.createLotWidth ? els.createLotWidth.value : NaN);
+      lotLength = Number(els.createLotLength ? els.createLotLength.value : NaN);
+      if (!Number.isFinite(lotWidth) || lotWidth <= 0 || lotWidth > 500) {
+        showCreateError('Largura do terreno deve ser maior que 0 e até 500 m.');
+        return;
+      }
+      if (!Number.isFinite(lotLength) || lotLength <= 0 || lotLength > 500) {
+        showCreateError('Comprimento do terreno deve ser maior que 0 e até 500 m.');
+        return;
+      }
+      streetOrientation = els.createStreetOrient ? els.createStreetOrient.value : 'south';
+      const px = Number(els.createPlaceX ? els.createPlaceX.value : 0);
+      const py = Number(els.createPlaceY ? els.createPlaceY.value : 0);
+      const prot = Number(els.createPlaceRot ? els.createPlaceRot.value : 0);
+      if (![px, py, prot].every(Number.isFinite)) {
+        showCreateError('Posição inicial (X, Y e Rotação) deve conter números válidos.');
+        return;
+      }
+      placement = { x: px, y: py, rotationDeg: prot };
+    }
+
+    let archModel;
+    let constructionSystem = 'alvenaria';
+    if (isTemplate) {
+      const tpl = templateRegistry.get(createModalState.selectedTemplateId);
+      constructionSystem = (tpl && tpl.recommendedConfig && tpl.recommendedConfig.constructionSystem) || 'container_steel_frame';
+      archModel = templateRegistry.instantiateTemplate(createModalState.selectedTemplateId, {
+        name: safeName,
+        units,
+        lotWidth,
+        lotLength,
+        streetOrientation,
+        placement,
+      });
+    } else {
+      archModel = templateRegistry.createEmpty({
+        name: safeName,
+        units,
+        lotWidth: useSite ? lotWidth : undefined,
+        lotLength: useSite ? lotLength : undefined,
+        streetOrientation,
+        placement,
+      });
+    }
+
+    await flushPendingSave();
     const created = await projectStorage.createProject({
-      name: 'Novo projeto',
-      constructionSystem: 'alvenaria',
+      name: safeName,
+      constructionSystem,
       data: {
         projectMode: 'free_cad',
         archModel,
       },
     });
+    closeCreateProjectModal();
     await openProjectInEditor(created.id);
   }
 
@@ -1929,7 +3190,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
       h3.textContent = 'Nenhum projeto salvo localmente';
       const p = document.createElement('p');
       p.className = 'muted';
-      p.textContent = 'Crie seu primeiro projeto a partir do template oficial Casa Container v14 ou importe um arquivo .JSON.';
+      p.textContent = 'Crie um projeto vazio ou escolha um template na galeria, ou importe um arquivo .JSON.';
       empty.appendChild(h3);
       empty.appendChild(p);
       els.projectsGrid.appendChild(empty);
@@ -2021,7 +3282,12 @@ import { Renderer3D } from './renderer3d.js?v=29';
         showDashboardFeedback(`Projeto "${dup.name}" duplicado.`, 'success');
       }));
       menuPopover.appendChild(mkMenuItem('Renomear', '', async () => {
-        const next = prompt('Novo nome do projeto:', proj.name);
+        const next = await showPromptDialog({
+          title: 'Renomear projeto',
+          message: 'Informe o novo nome do projeto:',
+          defaultValue: proj.name,
+          confirmText: 'Renomear',
+        });
         if (next === null) return;
         try {
           await projectStorage.renameProject(proj.id, next);
@@ -2054,11 +3320,16 @@ import { Renderer3D } from './renderer3d.js?v=29';
       menuPopover.appendChild(sep);
 
       menuPopover.appendChild(mkMenuItem('Excluir', 'danger', async () => {
-        if (!confirm(`Excluir o projeto "${proj.name}"? Esta ação não pode ser desfeita.`)) return;
+        const ok = await showConfirmDialog({
+          title: 'Excluir projeto',
+          message: `Excluir o projeto "${proj.name}"? Esta ação não pode ser desfeita.`,
+          confirmText: 'Excluir',
+        });
+        if (!ok) return;
         await projectStorage.deleteProject(proj.id);
         if (state.activeProjectId === proj.id) {
           state.activeProjectId = null;
-          state.activeProjectName = 'Arquiteto Virtual AI';
+          state.activeProjectName = 'GarCAD';
           if (els.activeProjectName) els.activeProjectName.textContent = state.activeProjectName;
         }
         await renderDashboard();
@@ -2101,7 +3372,7 @@ import { Renderer3D } from './renderer3d.js?v=29';
       const mAreaLbl = document.createElement('span');
       mAreaLbl.textContent = 'Área Construída';
       const mAreaVal = document.createElement('strong');
-      mAreaVal.textContent = fmtArea(proj.areaM2 || 80.49);
+      mAreaVal.textContent = fmtArea(Number.isFinite(Number(proj.areaM2)) ? Number(proj.areaM2) : 0);
       mArea.appendChild(mAreaLbl);
       mArea.appendChild(mAreaVal);
 
@@ -2138,19 +3409,82 @@ import { Renderer3D } from './renderer3d.js?v=29';
     }
   }
 
-  async function initApp() {
-    loadPersisted();
-    if (projectStorage) {
-      await projectStorage.init();
-      const activeId = await projectStorage.getActiveProjectId();
-      if (activeId) {
-        const activeProj = await projectStorage.getProject(activeId);
-        if (activeProj) {
-          state.activeProjectId = activeProj.id;
-          state.activeProjectName = activeProj.name;
-          if (els.activeProjectName) els.activeProjectName.textContent = activeProj.name;
-        }
+  // ===== Perfis locais (ownerId), camadas CAD e unidade de medida =====
+  function setupGarcadChrome() {
+    const layerMap = { chkCadGrid: 'grid', chkCadDims: 'dims', chkCadFurn: 'furniture', chkCadSite: 'site' };
+    state.cadLayers = state.cadLayers || {};
+    Object.keys(layerMap).forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('change', () => { state.cadLayers[layerMap[id]] = el.checked; r2d.setState(state); });
+    });
+    const selUnit = document.getElementById('selCadMeasureUnit');
+    const selPrec = document.getElementById('selCadMeasurePrec');
+    if (selUnit) selUnit.addEventListener('change', () => { state.cadMeasureUnit = selUnit.value; r2d.setState(state); });
+    if (selPrec) selPrec.addEventListener('change', () => { state.cadMeasurePrec = Number(selPrec.value); r2d.setState(state); });
+
+    const btn = document.getElementById('btnClientAccount');
+    const menu = document.getElementById('ownerMenu');
+    if (!btn || !menu || !projectStorage || typeof projectStorage.listOwners !== 'function') return;
+    async function refreshOwners() {
+      const list = document.getElementById('ownerList');
+      const owners = await projectStorage.listOwners();
+      const activeId = await projectStorage.getActiveOwnerId();
+      list.innerHTML = '';
+      owners.forEach((o) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `owner-item${o.id === activeId ? ' active' : ''}`;
+        b.textContent = o.name + (o.id === activeId ? ' ✓' : '');
+        b.addEventListener('click', async () => {
+          await flushPendingSave();
+          await projectStorage.setActiveOwner(o.id);
+          state.activeProjectId = null;
+          state.activeProjectName = 'GarCAD';
+          if (els.activeProjectName) els.activeProjectName.textContent = 'GarCAD';
+          menu.classList.add('hidden');
+          switchView('dashboard');
+          showToast(`Perfil ativo: ${o.name}`);
+        });
+        list.appendChild(b);
+      });
+    }
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await refreshOwners();
+      menu.classList.toggle('hidden');
+    });
+    document.addEventListener('click', (e) => { if (!menu.contains(e.target) && e.target !== btn) menu.classList.add('hidden'); });
+    const inp = document.getElementById('inpNewOwnerName');
+    document.getElementById('btnCreateOwner').addEventListener('click', async () => {
+      const name = (inp.value || '').trim();
+      if (!name) return;
+      try {
+        const o = await projectStorage.createOwner(name);
+        inp.value = '';
+        await flushPendingSave();
+        await projectStorage.setActiveOwner(o.id);
+        state.activeProjectId = null;
+        menu.classList.add('hidden');
+        switchView('dashboard');
+        showToast(`Perfil "${o.name}" criado e ativado (projetos isolados).`);
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'Falha ao criar perfil.', 'error');
       }
+    });
+  }
+
+  async function initApp() {
+    state.selectionManager = selectionManager;
+    setupGarcadChrome();
+    if (projectStorage) {
+      // Nunca mistura chave legada global nem sobrescreve projetos no boot quando ProjectStorage está ativo
+      await projectStorage.init();
+      state.activeProjectId = null;
+      pendingSaveProjectId = null;
+      pendingSavePayload = null;
+    } else {
+      loadPersisted();
     }
     initComprasDb();
     window.__casaR3D = r3d;
@@ -2159,8 +3493,18 @@ import { Renderer3D } from './renderer3d.js?v=29';
     applyPaletteTo3D();
     bindEvents();
     updateSolarUi();
-    recompute(true);
+    if (!projectStorage) {
+      recompute(true);
+    } else {
+      state.layout = null;
+      state.footings = null;
+      state.budget = null;
+    }
     updateHistoryButtons();
+
+    if (window.innerWidth <= 960 && els.sidebar) {
+      els.sidebar.classList.add('collapsed');
+    }
 
     if (projectStorage) {
       switchView('dashboard');

@@ -64,8 +64,9 @@
       id: o.id || makeId('arch'),
       name: String(o.name || 'Edificação Genérica'),
       schemaVersion: '2.0.0',
-      units: 'm',
+      units: o.units === 'cm' ? 'cm' : 'm',
       levels,
+      site: o.site ? createSite(o.site) : null,
       metadata: Object.assign({
         projectMode: 'free_cad',
         constructionSystem: 'alvenaria',
@@ -99,6 +100,10 @@
       height: round2(height),
       constructionSystemId: String(i.constructionSystemId || 'alvenaria'),
       materialId: String(i.materialId || 'reboco_branco'),
+      assemblyId: i.assemblyId ? String(i.assemblyId) : null,
+      assemblyParams: i.assemblyParams && typeof i.assemblyParams === 'object'
+        ? JSON.parse(JSON.stringify(i.assemblyParams))
+        : null,
     };
   }
 
@@ -201,6 +206,8 @@
       floorArea: Number.isFinite(Number(i.floorArea)) ? round2(i.floorArea) : metrics.floorArea,
       perimeter: Number.isFinite(Number(i.perimeter)) ? round2(i.perimeter) : metrics.perimeter,
       floorMaterialId: String(i.floorMaterialId || 'porcelanato_padrao'),
+      wallMaterialId: i.wallMaterialId ? String(i.wallMaterialId) : null,
+      ceilingMaterialId: i.ceilingMaterialId ? String(i.ceilingMaterialId) : null,
     };
   }
 
@@ -349,9 +356,10 @@
     ];
     for (const w of outerWalls) addWall(project, lvl.id, w);
 
-    // 2. Divisórias internas
+    // 2. Divisórias internas (primeira divisória vinculada à composição drywall real)
     for (let idx = 0; idx < (layout.interiorWalls || []).length; idx++) {
       const iw = layout.interiorWalls[idx];
+      const isFirstDrywall = idx === 0;
       addWall(project, lvl.id, {
         id: iw.id || `w_int_${idx + 1}`,
         start: { x: iw.x0, y: iw.y0 },
@@ -360,12 +368,18 @@
         height: C.CONTAINER_H || 2.90,
         constructionSystemId: 'drywall',
         materialId: pal.gesso || 'drywall_branco',
+        assemblyId: isFirstDrywall ? 'wall-drywall-standard' : null,
+        assemblyParams: isFirstDrywall
+          ? { studProfileMm: 48, studSpacingM: 0.60, boardThicknessMm: 12.5, layersPerSide: 1, boardType: 'st', includeInsulation: true }
+          : null,
       });
     }
 
     // 3. Cômodos (todos os 14 ambientes preservando áreas exatas)
+    const EXTERNAL_ROOM_IDS = new Set(['patio', 'pergola', 'varanda']);
     for (const r of layout.rooms || []) {
-      addRoom(project, lvl.id, {
+      const isExternal = EXTERNAL_ROOM_IDS.has(r.id) || r.floor === 'deck' || r.floor === 'pergola' || r.floor === 'grass';
+      const roomObj = addRoom(project, lvl.id, {
         id: r.id,
         name: r.name,
         boundary: [
@@ -375,8 +389,9 @@
           { x: r.x0, y: r.y1 },
         ],
         floorArea: r.grossArea,
-        floorMaterialId: r.floor || 'piso_v14',
+        floorMaterialId: r.floor || 'porcelanato',
       });
+      roomObj.isExternal = isExternal;
     }
 
     // 4. Portas e janelas vinculadas às paredes hospedeiras
@@ -416,16 +431,18 @@
       }
     }
 
-    // 5. Móveis
+    // 5. Móveis (f.x/f.y na v14 representam o canto superior esquerdo; ArchModel usa o centro)
     const furnList = Array.isArray(opts.furniture) && opts.furniture.length > 0 ? opts.furniture : (layout.defaultFurniture || []);
     for (const f of furnList) {
+      const fw = Number(f.w) || 0.8;
+      const fh = Number(f.h) || 0.8;
       addFurniture(project, lvl.id, {
         id: f.id,
         type: f.type,
         label: f.label,
-        position: { x: f.x, y: f.y },
+        position: { x: round2(Number(f.x) + fw / 2), y: round2(Number(f.y) + fh / 2) },
         rotation: f.rot || 0,
-        dimensions: { w: f.w, h: f.h },
+        dimensions: { w: fw, h: fh },
         modelId: f.type,
       });
     }
@@ -577,6 +594,262 @@
     }
   }
 
+  const VALID_STREET_ORIENTATIONS = new Set(['south', 'north', 'east', 'west']);
+  const VALID_SITE_ELEMENT_TYPES = new Set([
+    'sidewalk', 'garage', 'wall_fence', 'garden', 'pool_deck', 'pergola_ext', 'water_tower', 'septic',
+  ]);
+
+  function createSiteLot(input) {
+    const i = input || {};
+    const width = Number(i.width);
+    const length = Number(i.length);
+    if (!Number.isFinite(width) || width <= 0 || width > 500) {
+      throw new Error('Largura do terreno inválida (deve ser > 0 e <= 500 m).');
+    }
+    if (!Number.isFinite(length) || length <= 0 || length > 500) {
+      throw new Error('Comprimento do terreno inválido (deve ser > 0 e <= 500 m).');
+    }
+    const streetOrientation = VALID_STREET_ORIENTATIONS.has(i.streetOrientation) ? i.streetOrientation : 'south';
+    return {
+      shape: 'rect',
+      width: round2(width),
+      length: round2(length),
+      streetOrientation,
+      wallHeight: Number(i.wallHeight) > 0 ? round2(i.wallHeight) : 2.2,
+      wallThickness: Number(i.wallThickness) > 0 ? round2(i.wallThickness) : 0.18,
+      materialId: String(i.materialId || 'grama'),
+      wallMaterialId: String(i.wallMaterialId || 'reboco'),
+    };
+  }
+
+  function createPlacement(input) {
+    const p = input || {};
+    return {
+      x: Number.isFinite(Number(p.x)) ? round2(Number(p.x)) : 0,
+      y: Number.isFinite(Number(p.y)) ? round2(Number(p.y)) : 0,
+      rotationDeg: Number.isFinite(Number(p.rotationDeg)) ? round2(Number(p.rotationDeg)) : 0,
+    };
+  }
+
+  function createSiteElement(input) {
+    const i = input || {};
+    const type = VALID_SITE_ELEMENT_TYPES.has(i.type) ? i.type : 'sidewalk';
+    const w = Number(i.width);
+    const l = Number(i.length);
+    if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(l) || l <= 0) {
+      throw new Error('Elemento externo exige largura e comprimento positivos.');
+    }
+    return {
+      id: i.id || makeId('ext'),
+      type,
+      label: String(i.label || type),
+      x: Number.isFinite(Number(i.x)) ? round2(Number(i.x)) : 0,
+      y: Number.isFinite(Number(i.y)) ? round2(Number(i.y)) : 0,
+      width: round2(w),
+      length: round2(l),
+      height: Number(i.height) > 0 ? round2(Number(i.height)) : 0.12,
+      rotationDeg: Number.isFinite(Number(i.rotationDeg)) ? round2(Number(i.rotationDeg)) : 0,
+      materialId: String(i.materialId || 'concreto-aparente'),
+    };
+  }
+
+  function createSite(input) {
+    if (!input) return null;
+    const lot = input.lot ? createSiteLot(input.lot) : null;
+    const placement = createPlacement(input.placement);
+    const elements = Array.isArray(input.elements) ? input.elements.map((e) => createSiteElement(e)) : [];
+    return { lot, placement, elements };
+  }
+
+  function setProjectSite(project, siteInput) {
+    if (!project) throw new Error('Projeto ausente.');
+    project.site = siteInput ? createSite(siteInput) : null;
+    return project.site;
+  }
+
+  function updateSiteLot(project, patch) {
+    if (!project || !project.site || !project.site.lot) {
+      throw new Error('Terreno não configurado no projeto.');
+    }
+    project.site.lot = createSiteLot(Object.assign({}, project.site.lot, patch || {}));
+    return project.site.lot;
+  }
+
+  function setBuildingPlacement(project, placementPatch) {
+    if (!project) throw new Error('Projeto ausente.');
+    if (!project.site) {
+      project.site = { lot: null, placement: createPlacement(placementPatch), elements: [] };
+    } else {
+      project.site.placement = createPlacement(Object.assign({}, project.site.placement, placementPatch || {}));
+    }
+    return project.site.placement;
+  }
+
+  function addSiteElement(project, elementInput) {
+    if (!project || !project.site) {
+      throw new Error('Defina o terreno antes de adicionar elementos externos.');
+    }
+    const el = createSiteElement(elementInput);
+    project.site.elements.push(el);
+    return el;
+  }
+
+  function updateSiteElement(project, elementId, patch) {
+    if (!project || !project.site) throw new Error('Terreno não configurado.');
+    const idx = project.site.elements.findIndex((e) => e.id === elementId);
+    if (idx < 0) throw new Error(`Elemento externo não encontrado: ${elementId}`);
+    project.site.elements[idx] = createSiteElement(Object.assign({}, project.site.elements[idx], patch || {}, { id: elementId }));
+    return project.site.elements[idx];
+  }
+
+  function removeSiteElement(project, elementId) {
+    if (!project || !project.site) return null;
+    const idx = project.site.elements.findIndex((e) => e.id === elementId);
+    if (idx < 0) return null;
+    const [removed] = project.site.elements.splice(idx, 1);
+    return removed;
+  }
+
+  function buildingToSite(point, placement) {
+    const pl = placement || { x: 0, y: 0, rotationDeg: 0 };
+    const rad = ((Number(pl.rotationDeg) || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const px = Number(point.x) || 0;
+    const py = Number(point.y) || 0;
+    return {
+      x: (Number(pl.x) || 0) + (px * cos - py * sin),
+      y: (Number(pl.y) || 0) + (px * sin + py * cos),
+    };
+  }
+
+  function collectBuildingLocalPoints(project) {
+    const pts = [];
+    if (!project || !Array.isArray(project.levels)) return pts;
+    for (const lvl of project.levels) {
+      const ents = lvl && lvl.entities;
+      if (!ents) continue;
+      for (const w of ents.walls || []) {
+        const dx = w.end.x - w.start.x;
+        const dy = w.end.y - w.start.y;
+        const len = Math.hypot(dx, dy);
+        const halfT = (Number(w.thickness) || 0.15) / 2;
+        if (len > 1e-6) {
+          const nx = (-dy / len) * halfT;
+          const ny = (dx / len) * halfT;
+          pts.push(
+            { x: w.start.x + nx, y: w.start.y + ny },
+            { x: w.start.x - nx, y: w.start.y - ny },
+            { x: w.end.x + nx, y: w.end.y + ny },
+            { x: w.end.x - nx, y: w.end.y - ny }
+          );
+        } else {
+          pts.push({ x: w.start.x, y: w.start.y }, { x: w.end.x, y: w.end.y });
+        }
+      }
+      for (const r of ents.rooms || []) {
+        for (const p of r.boundary || []) {
+          pts.push({ x: p.x, y: p.y });
+        }
+      }
+      for (const f of ents.furniture || []) {
+        const hw = (Number(f.dimensions?.w) || 0.5) / 2;
+        const hh = (Number(f.dimensions?.h) || 0.5) / 2;
+        const cx = Number(f.position?.x) || 0;
+        const cy = Number(f.position?.y) || 0;
+        pts.push(
+          { x: cx - hw, y: cy - hh },
+          { x: cx + hw, y: cy - hh },
+          { x: cx + hw, y: cy + hh },
+          { x: cx - hw, y: cy + hh }
+        );
+      }
+    }
+    return pts;
+  }
+
+  function computeBuildingBoundsInSite(project) {
+    const localPts = collectBuildingLocalPoints(project);
+    if (localPts.length === 0) {
+      return { hasGeometry: false, minX: 0, maxX: 0, minY: 0, maxY: 0, width: 0, length: 0 };
+    }
+    const placement = (project && project.site && project.site.placement) || { x: 0, y: 0, rotationDeg: 0 };
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const lp of localPts) {
+      const sp = buildingToSite(lp, placement);
+      if (sp.x < minX) minX = sp.x;
+      if (sp.x > maxX) maxX = sp.x;
+      if (sp.y < minY) minY = sp.y;
+      if (sp.y > maxY) maxY = sp.y;
+    }
+    return {
+      hasGeometry: true,
+      minX: round2(minX),
+      maxX: round2(maxX),
+      minY: round2(minY),
+      maxY: round2(maxY),
+      width: round2(maxX - minX),
+      length: round2(maxY - minY),
+    };
+  }
+
+  function computeSetbacks(project) {
+    if (!project || !project.site || !project.site.lot) return null;
+    const lot = project.site.lot;
+    const bounds = computeBuildingBoundsInSite(project);
+    if (!bounds.hasGeometry) {
+      return {
+        hasGeometry: false,
+        streetOrientation: lot.streetOrientation || 'south',
+        front: null,
+        back: null,
+        left: null,
+        right: null,
+        withinLot: true,
+        bounds,
+      };
+    }
+
+    const northDist = round2(bounds.minY);
+    const southDist = round2(lot.length - bounds.maxY);
+    const westDist = round2(bounds.minX);
+    const eastDist = round2(lot.width - bounds.maxX);
+
+    const orient = lot.streetOrientation || 'south';
+    let front, back, left, right;
+    if (orient === 'north') {
+      front = northDist; back = southDist; left = eastDist; right = westDist;
+    } else if (orient === 'east') {
+      front = eastDist; back = westDist; left = southDist; right = northDist;
+    } else if (orient === 'west') {
+      front = westDist; back = eastDist; left = northDist; right = southDist;
+    } else {
+      // south (padrão: frente em y = lot.length)
+      front = southDist; back = northDist; left = westDist; right = eastDist;
+    }
+
+    const withinLot =
+      bounds.minX >= -1e-6 &&
+      bounds.minY >= -1e-6 &&
+      bounds.maxX <= lot.width + 1e-6 &&
+      bounds.maxY <= lot.length + 1e-6;
+
+    return {
+      hasGeometry: true,
+      streetOrientation: orient,
+      front,
+      back,
+      left,
+      right,
+      north: northDist,
+      south: southDist,
+      west: westDist,
+      east: eastDist,
+      withinLot,
+      bounds,
+    };
+  }
+
   const api = {
     round2,
     wallLength,
@@ -595,6 +868,19 @@
     addRoom,
     createFurniture,
     addFurniture,
+    createSiteLot,
+    createPlacement,
+    createSiteElement,
+    createSite,
+    setProjectSite,
+    updateSiteLot,
+    setBuildingPlacement,
+    addSiteElement,
+    updateSiteElement,
+    removeSiteElement,
+    buildingToSite,
+    computeBuildingBoundsInSite,
+    computeSetbacks,
     getLevel,
     getProjectSummary,
     validateArchitecturalProject,

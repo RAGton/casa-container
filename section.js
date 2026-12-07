@@ -15,20 +15,220 @@
     return node;
   }
 
+  function esc(s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function safeNum(v) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  }
+
+  function fmtNum(v, dec) {
+    return safeNum(v).toFixed(dec === undefined ? 2 : dec).replace('.', ',');
+  }
+
   function fmtM(v) {
-    return v.toFixed(2).replace('.', ',') + ' m';
+    return safeNum(v).toFixed(2).replace('.', ',') + ' m';
   }
 
   function fmtArea(v) {
-    return v.toFixed(2).replace('.', ',') + ' m²';
+    return safeNum(v).toFixed(2).replace('.', ',') + ' m²';
   }
 
   function fmtBRL(v) {
-    return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+    return safeNum(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
   }
 
   function fmtBRL2(v) {
-    return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return safeNum(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  const STREET_ORIENT_LABELS = {
+    south: 'Sul (Frente inferior)',
+    north: 'Norte (Frente superior)',
+    east: 'Leste (Frente direita)',
+    west: 'Oeste (Frente esquerda)',
+  };
+
+  const SITE_ELEMENT_LABELS = {
+    sidewalk: 'Calçada',
+    garage: 'Garagem',
+    wall_fence: 'Muro / Gradil',
+    garden: 'Jardim / Paisagismo',
+    pool_deck: 'Piscina / Deck',
+    pergola_ext: 'Pergolado Externo',
+    water_tower: 'Torre Caixa d’Água',
+    septic: 'Fossa / Sumidouro',
+  };
+
+  const WALL_SYSTEM_LABELS = {
+    alvenaria: 'Alvenaria',
+    drywall: 'Drywall',
+    steel_frame: 'Steel Frame',
+    container: 'Container',
+    concreto: 'Concreto',
+    madeira: 'Madeira',
+  };
+
+  function resolveArchSummary(pq, archModel) {
+    const sum = (pq && pq.summary) || pq || {};
+    const walls = Array.isArray(pq && pq.walls) ? pq.walls : [];
+    const rooms = Array.isArray(pq && pq.rooms) ? pq.rooms : [];
+    const openings = Array.isArray(pq && pq.openings) ? pq.openings : [];
+    const furniture = Array.isArray(pq && pq.furniture) ? pq.furniture : [];
+    const items = Array.isArray(pq && pq.items) ? pq.items : [];
+
+    const internalAreaM2 = Number.isFinite(Number(sum.internalAreaM2))
+      ? Number(sum.internalAreaM2)
+      : rooms.filter((r) => !r.isExternal).reduce((acc, r) => acc + safeNum(r.areaM2 ?? r.floorArea), 0);
+    const externalAreaM2 = Number.isFinite(Number(sum.externalAreaM2))
+      ? Number(sum.externalAreaM2)
+      : rooms.filter((r) => r.isExternal).reduce((acc, r) => acc + safeNum(r.areaM2 ?? r.floorArea), 0);
+    const totalWallLengthM = Number.isFinite(Number(sum.totalWallLengthM))
+      ? Number(sum.totalWallLengthM)
+      : walls.reduce((acc, w) => acc + safeNum(w.lengthM ?? (w.geometry && w.geometry.lengthM)), 0);
+    const totalWallNetAreaM2 = Number.isFinite(Number(sum.totalWallNetAreaM2))
+      ? Number(sum.totalWallNetAreaM2)
+      : walls.reduce((acc, w) => acc + safeNum(w.netAreaM2 ?? (w.geometry && w.geometry.netAreaM2)), 0);
+    const totalEstimatedWeightKg = Number.isFinite(Number(sum.totalEstimatedWeightKg))
+      ? Number(sum.totalEstimatedWeightKg)
+      : walls.reduce((acc, w) => acc + safeNum(w.estimatedWeightKg ?? w.totalWeightKg), 0);
+    const doorCount = Number.isFinite(Number(sum.doorCount))
+      ? Number(sum.doorCount)
+      : openings.filter((o) => o && o.type === 'door').length;
+    const windowCount = Number.isFinite(Number(sum.windowCount))
+      ? Number(sum.windowCount)
+      : openings.filter((o) => o && o.type !== 'door').length;
+    const furnitureCount = Number.isFinite(Number(sum.furnitureCount))
+      ? Number(sum.furnitureCount)
+      : furniture.reduce((acc, f) => acc + (Number(f && (f.count ?? f.qty)) || 1), 0);
+    const defaultCeilingH = safeNum(
+      (archModel && Array.isArray(archModel.levels) && archModel.levels[0] && archModel.levels[0].height) || 2.9
+    );
+
+    return {
+      walls,
+      rooms,
+      openings,
+      furniture,
+      items,
+      internalAreaM2,
+      externalAreaM2,
+      totalWallLengthM,
+      totalWallNetAreaM2,
+      totalEstimatedWeightKg,
+      doorCount,
+      windowCount,
+      furnitureCount,
+      defaultCeilingH,
+    };
+  }
+
+  function normalizeSiteData(pq) {
+    const raw = pq && pq.site ? pq.site : null;
+    if (!raw) return null;
+
+    const widthM = safeNum(raw.widthM ?? raw.width ?? (raw.lot && raw.lot.width));
+    const lengthM = safeNum(raw.lengthM ?? raw.length ?? (raw.lot && raw.lot.length));
+    const areaM2 = Number.isFinite(Number(raw.areaM2)) ? Number(raw.areaM2) : widthM * lengthM;
+    const streetOrientation = String(raw.streetOrientation || (raw.lot && raw.lot.streetOrientation) || 'south');
+    const wallHeightM = safeNum(raw.wallHeightM ?? raw.wallHeight ?? (raw.lot && raw.lot.wallHeight));
+    const boundaryWallAreaM2 = Number.isFinite(Number(raw.boundaryWallAreaM2))
+      ? Number(raw.boundaryWallAreaM2)
+      : Number.isFinite(Number(raw.perimeterWallAreaM2))
+        ? Number(raw.perimeterWallAreaM2)
+        : Number.isFinite(Number(raw.wallAreaM2))
+          ? Number(raw.wallAreaM2)
+          : (widthM > 0 && lengthM > 0 && wallHeightM > 0 ? 2 * (widthM + lengthM) * wallHeightM : 0);
+
+    const rawSb = raw.setbacks || null;
+    const setbacks = rawSb
+      ? {
+          hasGeometry: rawSb.hasGeometry !== false,
+          front: rawSb.front !== undefined && rawSb.front !== null ? Number(rawSb.front) : null,
+          rear:
+            rawSb.rear !== undefined && rawSb.rear !== null
+              ? Number(rawSb.rear)
+              : rawSb.back !== undefined && rawSb.back !== null
+                ? Number(rawSb.back)
+                : null,
+          left: rawSb.left !== undefined && rawSb.left !== null ? Number(rawSb.left) : null,
+          right: rawSb.right !== undefined && rawSb.right !== null ? Number(rawSb.right) : null,
+          withinLot: rawSb.withinLot,
+        }
+      : null;
+
+    const elements = Array.isArray(raw.elements)
+      ? raw.elements.map((item) => {
+          const ew = safeNum(item && (item.widthM ?? item.width));
+          const elen = safeNum(item && (item.lengthM ?? item.length));
+          const eArea = Number.isFinite(Number(item && item.areaM2)) ? Number(item.areaM2) : ew * elen;
+          return {
+            id: item && item.id ? String(item.id) : '',
+            type: item && item.type ? String(item.type) : 'sidewalk',
+            label: item && item.label ? String(item.label) : '',
+            widthM: ew,
+            lengthM: elen,
+            areaM2: eArea,
+            material: String((item && (item.material || item.materialId)) || '—'),
+          };
+        })
+      : [];
+
+    return {
+      widthM,
+      lengthM,
+      areaM2,
+      streetOrientation,
+      wallHeightM,
+      boundaryWallAreaM2,
+      setbacks,
+      elements,
+    };
+  }
+
+  function groupFurnitureList(furniture) {
+    const map = new Map();
+    for (const f of furniture || []) {
+      if (!f) continue;
+      const type = String(f.type || 'custom');
+      const label = String(f.label || f.name || type);
+      const count = Number(f.count ?? f.qty) || 1;
+      const key = `${type}::${label}`;
+      if (map.has(key)) {
+        map.get(key).count += count;
+      } else {
+        map.set(key, { type, label, count });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'pt-BR'));
+  }
+
+  function getPriceOriginBadge(priceType, source) {
+    const tip = esc(source || '');
+    if (priceType === 'user_configured') {
+      return `<span class="tag" style="color:#34d399;border-color:rgba(52,211,153,0.45);background:rgba(52,211,153,0.12)" title="${tip}">Usuário</span>`;
+    }
+    if (priceType === 'commercial_source') {
+      return `<span class="tag" style="color:#38bdf8;border-color:rgba(56,189,248,0.45);background:rgba(56,189,248,0.12)" title="${tip}">Fonte comercial</span>`;
+    }
+    if (priceType === 'unknown') {
+      return `<span class="tag tag-warn" title="${tip || 'Preço ainda não informado'}">A informar</span>`;
+    }
+    return `<span class="tag" title="${tip || 'Estimativa de referência'}">Estimativa</span>`;
+  }
+
+  function getPriceOriginText(priceType) {
+    if (priceType === 'user_configured') return 'Informado pelo usuário';
+    if (priceType === 'commercial_source') return 'Fonte comercial';
+    if (priceType === 'unknown') return 'A informar';
+    return 'Estimativa';
   }
 
   function renderSapataDetailSvg(host, footings) {
@@ -680,7 +880,836 @@
     }
   }
 
+  function renderArchEngineeringView(host, archModel, projectQuantities, state, callbacks) {
+    if (!host) return;
+    const cbs = callbacks || {};
+    const projectName = (state && state.activeProjectName) || (archModel && archModel.name) || 'Projeto Ativo';
+
+    if (!projectQuantities || projectQuantities.isEmpty) {
+      host.innerHTML = `
+        <div class="section-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>Engenharia &amp; Quantitativos — ${esc(projectName)}</h2>
+              <span class="tag">Sem geometria</span>
+            </div>
+            <div class="eng-kpis" style="margin-bottom:14px">
+              <div class="kpi-box"><span class="kpi-label">Área Interna</span><strong>0,00 m²</strong><small class="muted">Área Externa: 0,00 m²</small></div>
+              <div class="kpi-box"><span class="kpi-label">Paredes</span><strong>0 paredes</strong><small class="muted">0,00 m · 0,00 m² líq.</small></div>
+              <div class="kpi-box"><span class="kpi-label">Aberturas</span><strong>0 aberturas</strong><small class="muted">0 portas · 0 janelas</small></div>
+              <div class="kpi-box"><span class="kpi-label">Terreno</span><strong>Sem terreno</strong><small class="muted">Configure na Planta 2D</small></div>
+            </div>
+            <div class="material-box" style="margin-top:0;padding:16px;text-align:center">
+              <p class="muted" style="margin:0;font-size:13px;line-height:1.5">
+                Este projeto ainda não possui elementos geométricos. Desenhe paredes, cômodos ou configure um terreno na Planta 2D para gerar os cálculos de engenharia automaticamente.
+              </p>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const s = resolveArchSummary(projectQuantities, archModel);
+    const site = normalizeSiteData(projectQuantities);
+    const groupedFurniture = groupFurnitureList(s.furniture);
+
+    // Card 2: Terreno, Implantação & Recuos
+    let siteCardBody = `
+      <p class="muted" style="font-size:12.5px;margin:4px 0 0">
+        Sem terreno vinculado (configure na Planta 2D se desejar)
+      </p>
+    `;
+    let siteHeaderTag = '<span class="tag">Sem terreno</span>';
+
+    if (site) {
+      const streetLabel = STREET_ORIENT_LABELS[site.streetOrientation] || site.streetOrientation;
+      siteHeaderTag = `<span class="tag">${fmtM(site.widthM)} × ${fmtM(site.lengthM)} = ${fmtArea(site.areaM2)}</span>`;
+
+      const sb = site.setbacks;
+      const renderSetbackBox = (label, val) => {
+        if (val === null || val === undefined || !Number.isFinite(Number(val))) {
+          return `<div class="kpi-box"><span class="kpi-label">${label}</span><strong>—</strong><small class="muted">Sem edificação</small></div>`;
+        }
+        const num = Number(val);
+        const neg = num < 0;
+        const boxStyle = neg
+          ? 'style="border-color:rgba(248,113,113,0.65);background:rgba(248,113,113,0.12)"'
+          : '';
+        const valStyle = neg ? 'style="color:#f87171"' : '';
+        const note = neg ? '<small style="color:#f87171;font-weight:600">Fora do lote</small>' : '<small class="muted">Dentro do lote</small>';
+        return `<div class="kpi-box" ${boxStyle}><span class="kpi-label">${label}</span><strong ${valStyle}>${fmtM(num)}</strong>${note}</div>`;
+      };
+
+      const sbNegative = sb && sb.hasGeometry && [sb.front, sb.rear, sb.left, sb.right].some((v) => Number.isFinite(Number(v)) && Number(v) < 0);
+
+      const siteElementsHtml = site.elements.length > 0
+        ? `
+          <div class="section-title" style="margin-top:14px">Elementos Externos do Terreno (${site.elements.length})</div>
+          <div class="table-wrap" style="overflow-x:auto">
+            <table class="area-table" style="font-size:12px">
+              <thead>
+                <tr>
+                  <th>Tipo</th>
+                  <th>Descrição</th>
+                  <th>Dimensões</th>
+                  <th>Área</th>
+                  <th>Material</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${site.elements.map((elItem) => `
+                  <tr>
+                    <td><span class="tag">${esc(SITE_ELEMENT_LABELS[elItem.type] || elItem.type)}</span></td>
+                    <td><strong>${esc(elItem.label || SITE_ELEMENT_LABELS[elItem.type] || elItem.type)}</strong></td>
+                    <td class="nowrap">${fmtM(elItem.widthM)} × ${fmtM(elItem.lengthM)}</td>
+                    <td class="nowrap">${fmtArea(elItem.areaM2)}</td>
+                    <td>${esc(elItem.material)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `
+        : '<p class="muted" style="font-size:12px;margin:10px 0 0">Nenhum elemento externo cadastrado no terreno.</p>';
+
+      siteCardBody = `
+        <div class="eng-kpis">
+          <div class="kpi-box"><span class="kpi-label">Dimensões do Lote</span><strong>${fmtM(site.widthM)} × ${fmtM(site.lengthM)}</strong><small class="muted">Área total: ${fmtArea(site.areaM2)}</small></div>
+          <div class="kpi-box"><span class="kpi-label">Orientação da Rua</span><strong>${esc(streetLabel)}</strong><small class="muted">Referência de recuo frontal</small></div>
+          <div class="kpi-box"><span class="kpi-label">Muros de Divisa</span><strong>${fmtArea(site.boundaryWallAreaM2)}</strong><small class="muted">${site.wallHeightM > 0 ? `Alt. ${fmtM(site.wallHeightM)}` : 'Área estimada de divisa'}</small></div>
+          <div class="kpi-box" ${sbNegative ? 'style="border-color:rgba(248,113,113,0.65);background:rgba(248,113,113,0.12)"' : ''}>
+            <span class="kpi-label">Implantação</span>
+            <strong ${sbNegative ? 'style="color:#f87171"' : ''}>${sbNegative ? 'Fora dos limites' : (sb && sb.hasGeometry ? 'Dentro do lote' : 'Sem edificação')}</strong>
+            <small class="muted">${site.elements.length} elemento(s) externo(s)</small>
+          </div>
+        </div>
+        ${sb ? `
+          <div class="section-title" style="margin-top:12px">Recuos Reais no Terreno</div>
+          <div class="eng-kpis">
+            ${renderSetbackBox('Recuo Frontal', sb.hasGeometry ? sb.front : null)}
+            ${renderSetbackBox('Recuo Fundos', sb.hasGeometry ? sb.rear : null)}
+            ${renderSetbackBox('Recuo Esquerdo', sb.hasGeometry ? sb.left : null)}
+            ${renderSetbackBox('Recuo Direito', sb.hasGeometry ? sb.right : null)}
+          </div>
+        ` : ''}
+        ${siteElementsHtml}
+      `;
+    }
+
+    // Card 3: Quadro de Cômodos Reais
+    let roomsTotalArea = 0;
+    let roomsTotalPerim = 0;
+    const roomsRowsHtml = s.rooms.map((r) => {
+      const area = safeNum(r.areaM2 ?? r.floorArea);
+      const perim = safeNum(r.perimeterM ?? r.perimeter);
+      const isExt = Boolean(r.isExternal || r.type === 'external' || r.type === 'externo');
+      const floorMat = r.floorMaterial || r.floorMaterialId || r.floor || '—';
+      const ceilingH = safeNum(r.ceilingHeightM ?? r.heightM ?? r.height) || s.defaultCeilingH;
+      roomsTotalArea += area;
+      roomsTotalPerim += perim;
+      return `
+        <tr>
+          <td><strong>${esc(r.name || 'Ambiente')}</strong></td>
+          <td><span class="side-pill ${isExt ? 'right' : 'left'}">${isExt ? 'Externo' : 'Interno'}</span></td>
+          <td class="nowrap">${fmtArea(area)}</td>
+          <td class="nowrap">${fmtM(perim)}</td>
+          <td>${esc(floorMat)}</td>
+          <td class="nowrap">${fmtM(ceilingH)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const roomsCardBody = s.rooms.length > 0
+      ? `
+        <div class="table-wrap" style="overflow-x:auto">
+          <table class="area-table" style="font-size:12px">
+            <thead>
+              <tr>
+                <th>Nome</th>
+                <th>Tipo</th>
+                <th>Área (m²)</th>
+                <th>Perímetro (m)</th>
+                <th>Piso</th>
+                <th>Pé-direito</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${roomsRowsHtml}
+              <tr class="total-row">
+                <td colspan="2">TOTAL (${s.rooms.length} ambiente(s) · Interna: ${fmtArea(s.internalAreaM2)} · Externa: ${fmtArea(s.externalAreaM2)})</td>
+                <td class="nowrap">${fmtArea(roomsTotalArea)}</td>
+                <td class="nowrap">${fmtM(roomsTotalPerim)}</td>
+                <td colspan="2">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      `
+      : '<p class="muted" style="font-size:12.5px;margin:4px 0 0">Nenhum cômodo fechado cadastrado ainda.</p>';
+
+    // Card 4: Paredes & Composições Construtivas + Materiais Consolidados
+    let wallsTotalLen = 0;
+    let wallsTotalOpenings = 0;
+    let wallsTotalNet = 0;
+    let wallsTotalWeight = 0;
+    const wallsRowsHtml = s.walls.map((w, idx) => {
+      const geom = w.geometry || w;
+      const len = safeNum(w.lengthM ?? geom.lengthM);
+      const h = safeNum(w.heightM ?? geom.heightM);
+      const th = safeNum(w.thicknessM ?? geom.thicknessM ?? w.thickness);
+      const opArea = safeNum(w.openingsAreaM2 ?? geom.openingsAreaM2);
+      const netArea = safeNum(w.netAreaM2 ?? geom.netAreaM2);
+      const weight = safeNum(w.estimatedWeightKg ?? w.totalWeightKg);
+      const sysRaw = w.assemblyName || WALL_SYSTEM_LABELS[w.constructionSystemId] || w.constructionSystemId || w.system || 'Padrão';
+      const wallLabel = w.label || w.id || w.wallId || `Parede ${idx + 1}`;
+      const wallId = w.wallId || w.id || '';
+      const isExplicit = w.specificationSource === 'explicit';
+      const specBadge = isExplicit
+        ? '<span class="tag" style="color:#34d399;border-color:rgba(52,211,153,0.45);background:rgba(52,211,153,0.10)">Explícita</span>'
+        : '<span class="tag tag-warn" title="Não especificada na construção original; hipótese técnica pelo sistema construtivo">Hipótese</span>';
+      wallsTotalLen += len;
+      wallsTotalOpenings += opArea;
+      wallsTotalNet += netArea;
+      wallsTotalWeight += weight;
+      return `
+        <tr>
+          <td><strong>${esc(wallLabel)}</strong></td>
+          <td>${esc(sysRaw)} ${specBadge}</td>
+          <td class="nowrap">${fmtNum(len)} × ${fmtNum(h)} × ${fmtNum(th)} m</td>
+          <td class="nowrap">${fmtArea(opArea)}</td>
+          <td class="nowrap"><strong>${fmtArea(netArea)}</strong></td>
+          <td class="nowrap">${fmtNum(weight, 1)} kg</td>
+          <td class="nowrap">${wallId ? `<button type="button" class="mini-btn" data-inspect-wall="${esc(wallId)}">Inspecionar</button>` : '—'}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const materialsRowsHtml = s.items.map((it) => `
+      <tr>
+        <td><strong>${esc(it.name || it.itemKey || 'Material')}</strong></td>
+        <td>${esc(it.spec || '—')}</td>
+        <td class="nowrap"><strong>${fmtNum(it.purchaseQuantity)}</strong></td>
+        <td class="nowrap">${esc(it.commercialUnit || it.unit || 'un')}</td>
+        <td class="nowrap">${it.estimatedWeightKg !== null && it.estimatedWeightKg !== undefined ? `${fmtNum(it.estimatedWeightKg, 1)} kg` : '—'}</td>
+      </tr>
+    `).join('');
+
+    const wallsCardBody = `
+      ${s.walls.length > 0 ? `
+        <div class="table-wrap" style="overflow-x:auto">
+          <table class="area-table" style="font-size:12px">
+            <thead>
+              <tr>
+                <th>ID / Trecho</th>
+                <th>Sistema / Composição</th>
+                <th>Comp × Alt × Esp</th>
+                <th>Vãos (m²)</th>
+                <th>Área Líquida (m²)</th>
+                <th>Peso Est. (kg)</th>
+                <th>Ação</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${wallsRowsHtml}
+              <tr class="total-row">
+                <td colspan="2">TOTAL (${s.walls.length} parede(s))</td>
+                <td class="nowrap">${fmtM(wallsTotalLen)}</td>
+                <td class="nowrap">${fmtArea(wallsTotalOpenings)}</td>
+                <td class="nowrap">${fmtArea(wallsTotalNet)}</td>
+                <td class="nowrap">${fmtNum(wallsTotalWeight, 1)} kg</td>
+                <td></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      ` : '<p class="muted" style="font-size:12.5px;margin:4px 0 0">Nenhuma parede cadastrada ainda.</p>'}
+      ${s.items.length > 0 ? `
+        <div class="section-title" style="margin-top:14px">Resumo Consolidado de Materiais &amp; Componentes (${s.items.length} itens)</div>
+        <div class="table-wrap" style="overflow-x:auto">
+          <table class="area-table" style="font-size:12px">
+            <thead>
+              <tr>
+                <th>Material / Componente</th>
+                <th>Especificação</th>
+                <th>Qtd. Comercial</th>
+                <th>Unidade</th>
+                <th>Peso Est.</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${materialsRowsHtml}
+            </tbody>
+          </table>
+        </div>
+      ` : ''}
+    `;
+
+    // Card 5: Esquadrias & Mobiliário
+    const openingsRowsHtml = s.openings.map((op) => {
+      const isDoor = op.type === 'door';
+      const ow = safeNum(op.widthM ?? op.width);
+      const oh = safeNum(op.heightM ?? op.height);
+      const sill = safeNum(op.sillHeightM ?? op.sillHeight);
+      return `
+        <tr>
+          <td><span class="tag">${isDoor ? 'Porta' : 'Janela'}</span></td>
+          <td><strong>${esc(op.label || (isDoor ? 'Porta' : 'Janela'))}</strong></td>
+          <td class="nowrap">${fmtM(ow)} × ${fmtM(oh)}</td>
+          <td class="nowrap">${fmtM(sill)}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const furnitureRowsHtml = groupedFurniture.map((fg) => `
+      <tr>
+        <td><strong>${esc(fg.label)}</strong></td>
+        <td><span class="tag">${esc(fg.type)}</span></td>
+        <td class="nowrap"><strong>${fg.count} un</strong></td>
+      </tr>
+    `).join('');
+
+    host.innerHTML = `
+      <div class="section-grid two-col">
+        <!-- Card 1: Resumo Arquitetônico & Estrutural do Projeto -->
+        <div class="card span-2">
+          <div class="card-header">
+            <h2>Resumo Arquitetônico &amp; Estrutural — ${esc(projectName)}</h2>
+            <div class="budget-actions">
+              <span class="tag">Cálculo dinâmico em tempo real</span>
+              <button id="btnExportArchTakeoffCsv" class="tool-btn">Exportar Quantitativos CSV</button>
+            </div>
+          </div>
+          <div class="eng-kpis">
+            <div class="kpi-box">
+              <span class="kpi-label">Área Interna</span>
+              <strong>${fmtArea(s.internalAreaM2)}</strong>
+              <small class="muted">Área Externa: ${fmtArea(s.externalAreaM2)}</small>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">Paredes (Comp. / Líq.)</span>
+              <strong>${fmtM(s.totalWallLengthM)}</strong>
+              <small class="muted">Área líq.: ${fmtArea(s.totalWallNetAreaM2)}</small>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">Peso Estimado Total</span>
+              <strong>${fmtNum(s.totalEstimatedWeightKg, 1)} kg</strong>
+              <small class="muted">${fmtNum(s.totalEstimatedWeightKg / 1000, 2)} t estimadas</small>
+            </div>
+            <div class="kpi-box">
+              <span class="kpi-label">Aberturas &amp; Mobiliário</span>
+              <strong>${s.doorCount} portas · ${s.windowCount} janelas</strong>
+              <small class="muted">${s.furnitureCount} móveis · ${s.rooms.length} cômodos</small>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 2: Terreno, Implantação & Recuos -->
+        <div class="card span-2">
+          <div class="card-header">
+            <h2>Terreno, Implantação &amp; Recuos</h2>
+            ${siteHeaderTag}
+          </div>
+          ${siteCardBody}
+        </div>
+
+        <!-- Card 3: Quadro de Cômodos Reais -->
+        <div class="card span-2">
+          <div class="card-header">
+            <h2>Quadro de Cômodos Reais</h2>
+            <span class="tag">${s.rooms.length} ambiente(s)</span>
+          </div>
+          ${roomsCardBody}
+        </div>
+
+        <!-- Card 4: Paredes & Composições Construtivas -->
+        <div class="card span-2">
+          <div class="card-header">
+            <h2>Paredes &amp; Composições Construtivas</h2>
+            <span class="tag">${s.walls.length} parede(s) · ${fmtArea(s.totalWallNetAreaM2)} líq.</span>
+          </div>
+          ${wallsCardBody}
+        </div>
+
+        <!-- Card 5: Esquadrias & Mobiliário -->
+        <div class="card span-2">
+          <div class="card-header">
+            <h2>Esquadrias &amp; Mobiliário</h2>
+            <span class="tag">${s.doorCount} portas · ${s.windowCount} janelas · ${s.furnitureCount} móveis</span>
+          </div>
+          <div class="two-subgrid">
+            <div>
+              <div class="section-title">Esquadrias (Portas &amp; Janelas)</div>
+              ${s.openings.length > 0 ? `
+                <div class="table-wrap" style="overflow-x:auto">
+                  <table class="area-table" style="font-size:12px">
+                    <thead><tr><th>Tipo</th><th>Descrição</th><th>Larg × Alt</th><th>Peitoril</th></tr></thead>
+                    <tbody>${openingsRowsHtml}</tbody>
+                  </table>
+                </div>
+              ` : '<p class="muted" style="font-size:12px">Nenhuma abertura cadastrada.</p>'}
+            </div>
+            <div>
+              <div class="section-title">Mobiliário Agrupado (${s.furnitureCount} un)</div>
+              ${groupedFurniture.length > 0 ? `
+                <div class="table-wrap" style="overflow-x:auto">
+                  <table class="area-table" style="font-size:12px">
+                    <thead><tr><th>Móvel</th><th>Tipo</th><th>Qtd.</th></tr></thead>
+                    <tbody>${furnitureRowsHtml}</tbody>
+                  </table>
+                </div>
+              ` : '<p class="muted" style="font-size:12px">Nenhum móvel inserido.</p>'}
+            </div>
+          </div>
+        </div>
+
+        <!-- Card 6: Eficiência Construtiva — Comparador de Soluções -->
+        <div id="engComparatorCard" class="card span-2">
+          <div class="card-header">
+            <h2>Eficiência Construtiva — Comparador de Soluções</h2>
+            <div class="budget-actions">
+              <label class="ctrl-field" style="flex-direction:row;align-items:center;gap:6px;">
+                <span>Elemento</span>
+                <select id="selComparePurpose">
+                  <option value="cobertura" selected>Cobertura (4 telhas)</option>
+                  <option value="parede">Paredes (4 sistemas)</option>
+                </select>
+              </label>
+              <label class="ctrl-field" style="flex-direction:row;align-items:center;gap:6px;">
+                <span>Prioridade</span>
+                <select id="selComparePriority">
+                  <option value="equilibrado" selected>Equilibrado (Custo-Benefício)</option>
+                  <option value="baixo_peso">Menor Peso Estrutural</option>
+                  <option value="conforto_termoacustico">Conforto Termoacústico</option>
+                  <option value="menor_custo_inicial">Menor Custo Inicial</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div id="engComparatorBody"></div>
+        </div>
+      </div>
+    `;
+
+    const btnArchCsv = document.getElementById('btnExportArchTakeoffCsv');
+    if (btnArchCsv && typeof cbs.onExportArchTakeoffCsv === 'function') {
+      btnArchCsv.addEventListener('click', cbs.onExportArchTakeoffCsv);
+    }
+
+    host.querySelectorAll('[data-inspect-wall]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (typeof cbs.onInspectWall === 'function') {
+          cbs.onInspectWall(btn.getAttribute('data-inspect-wall'));
+        }
+      });
+    });
+
+    const renderComparator = () => {
+      const compBody = document.getElementById('engComparatorBody');
+      const mi = root.CasaMaterialIntelligence;
+      if (!compBody) return;
+      if (!mi || typeof mi.recommendByPriority !== 'function') {
+        compBody.innerHTML = '<p class="muted">Módulo MaterialIntelligence não carregado.</p>';
+        return;
+      }
+      const purpose = document.getElementById('selComparePurpose')?.value || 'cobertura';
+      const priority = document.getElementById('selComparePriority')?.value || 'equilibrado';
+      const refArea = s.internalAreaM2 > 0 ? s.internalAreaM2 : 40;
+      const rec = mi.recommendByPriority(purpose, priority, {
+        areaM2: refArea,
+        customPrices: (state && state.customPrices) || {},
+      });
+      const rows = (rec.rankedOptions || []).map((opt, idx) => `
+        <tr>
+          <td><strong>#${idx + 1} · ${esc(opt.name)}</strong><br><small class="muted">Índice: ${opt.efficiencyScore}/100 · Fontes: ${esc((opt.sources || []).join('; '))}</small></td>
+          <td class="nowrap"><strong>R$ ${fmtNum(opt.refCostPerM2)}/m²</strong><br><small class="muted">${esc(opt.costRangeBrlM2 ? `Faixa ${opt.costRangeBrlM2.min}–${opt.costRangeBrlM2.max}` : '')}</small></td>
+          <td class="nowrap">${fmtNum(opt.weightKgM2, 1)} kg/m²</td>
+          <td><strong>${esc(opt.thermalPerformance?.label || '—')}</strong><br><small class="muted">${esc(opt.thermalPerformance?.detail || '')}</small></td>
+          <td><strong>${esc(opt.acousticPerformance?.label || '—')}</strong><br><small class="muted">${esc(opt.acousticPerformance?.detail || '')}</small></td>
+          <td>${esc(opt.durabilityYears)}<br><small class="muted">Manut.: ${esc(opt.maintenance)}</small></td>
+          <td>${esc(opt.structureRequirement)}<br><small class="muted">Exec.: ${esc(opt.installationComplexity)}</small></td>
+          <td><small>${esc((opt.limitations || []).join(' '))}</small></td>
+        </tr>
+      `).join('');
+
+      compBody.innerHTML = `
+        <div class="material-box" style="margin-bottom:10px;">
+          <strong>Recomendação (${esc(rec.priorityProfile?.label || priority)}):</strong> ${esc(rec.rationale || '')}
+          <div class="muted" style="font-size:11.5px;margin-top:4px;">${esc(rec.methodologyNote || '')}</div>
+        </div>
+        <div class="table-wrap" style="overflow-x:auto">
+          <table class="area-table" style="font-size:12px">
+            <thead>
+              <tr>
+                <th>Solução &amp; Índice</th>
+                <th>Custo Ref.</th>
+                <th>Peso/m²</th>
+                <th>Térmico</th>
+                <th>Acústico</th>
+                <th>Durabilidade &amp; Manutenção</th>
+                <th>Estrutura &amp; Instalação</th>
+                <th>Limitações &amp; Premissas</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      `;
+    };
+    renderComparator();
+    document.getElementById('selComparePurpose')?.addEventListener('change', renderComparator);
+    document.getElementById('selComparePriority')?.addEventListener('change', renderComparator);
+  }
+
+  function renderDynamicBudgetView(host, budget, state, callbacks) {
+    if (!host) return;
+    const cbs = callbacks || {};
+    const projectName = (state && state.activeProjectName) || 'Projeto Ativo';
+    const finishMultipliers =
+      (root.CasaCostEngine && root.CasaCostEngine.FINISH_MULTIPLIERS) ||
+      (root.CasaBudget && root.CasaBudget.FINISH_MULTIPLIERS) || {
+        economico: { key: 'economico', label: 'Econômico (-15%)', factor: 0.85 },
+        medio: { key: 'medio', label: 'Padrão Médio (Base)', factor: 1.0 },
+        alto: { key: 'alto', label: 'Alto Padrão (+28%)', factor: 1.28 },
+      };
+
+    const currentFinish = (state && state.finishLevel) || budget.finishLevel || 'medio';
+    const finishOpts = Object.values(finishMultipliers)
+      .map((f) => `<option value="${esc(f.key)}" ${currentFinish === f.key ? 'selected' : ''}>${esc(f.label)}</option>`)
+      .join('');
+
+    const bOpts = (state && state.budgetOptions) || {};
+    const resOpts = (budget && budget.options) || {};
+    const includeSite = bOpts.includeSite !== undefined ? Boolean(bOpts.includeSite) : resOpts.includeSite !== false;
+    const includeFurniture = bOpts.includeFurniture !== undefined ? Boolean(bOpts.includeFurniture) : resOpts.includeFurniture !== false;
+    const includeLabor = bOpts.includeLabor !== undefined ? Boolean(bOpts.includeLabor) : resOpts.includeLabor !== false;
+
+    if (budget.isEmpty) {
+      host.innerHTML = `
+        <div class="section-grid">
+          <div class="card">
+            <div class="card-header">
+              <h2>Estimativa de Custos — ${esc(projectName)}</h2>
+              <div class="budget-actions">
+                <span class="tag">${esc(budget.region || 'Estimativa preliminar')}</span>
+                <button id="btnResetPrices" class="mini-btn" disabled>Restaurar Preços Padrão</button>
+                <button id="btnExportCsv" class="tool-btn" disabled>Exportar .CSV</button>
+              </div>
+            </div>
+
+            <div class="budget-controls" style="opacity:0.6">
+              <label class="ctrl-field">
+                <span>Padrão de Acabamento</span>
+                <select id="selFinish" disabled>${finishOpts}</select>
+              </label>
+              <label class="layer-toggle"><input type="checkbox" id="chkSite" ${includeSite ? 'checked' : ''} disabled /> <span>Incluir Terreno &amp; Externos</span></label>
+              <label class="layer-toggle"><input type="checkbox" id="chkFurnBudget" ${includeFurniture ? 'checked' : ''} disabled /> <span>Incluir Mobiliário</span></label>
+              <label class="layer-toggle"><input type="checkbox" id="chkLabor" ${includeLabor ? 'checked' : ''} disabled /> <span>Incluir Mão de Obra</span></label>
+            </div>
+
+            <div class="eng-kpis" style="margin-top:12px">
+              <div class="kpi-box"><span class="kpi-label">Total Previsto</span><strong style="font-size:17px">${fmtBRL2(0)}</strong><small class="muted">0 itens</small></div>
+              <div class="kpi-box"><span class="kpi-label">Pago Real</span><strong style="font-size:17px;color:#34d399">${fmtBRL2(0)}</strong><small class="muted">0% do previsto</small></div>
+              <div class="kpi-box"><span class="kpi-label">Saldo a Investir</span><strong style="font-size:17px;color:#38bdf8">${fmtBRL2(0)}</strong><small class="muted">Mat: R$ 0 · MO: R$ 0</small></div>
+              <div class="kpi-box"><span class="kpi-label">Progresso das Etapas</span><strong style="font-size:17px">0/0 concl.</strong><small class="muted">Aguardando geometria</small></div>
+            </div>
+
+            <div class="material-box" style="margin-top:14px;padding:16px;text-align:center">
+              <p class="muted" style="margin:0;font-size:13px;line-height:1.5">
+                Nenhum item no orçamento ainda. Adicione paredes, cômodos, esquadrias ou terreno na Planta 2D para calcular automaticamente todos os itens deste projeto.
+              </p>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const stages = Array.isArray(budget.stages) ? budget.stages : [];
+    const items = Array.isArray(budget.items) ? budget.items : [];
+    const actualMap = (state && state.actualSpent) || {};
+    const statusMap = (state && state.stageStatus) || {};
+    const monthlyBudget = Math.max(1000, Number(state && state.monthlyBudget) || 15000);
+
+    const stageActual = {};
+    for (const st of stages) stageActual[st.step] = 0;
+    let totalActual = 0;
+    let totalPaidExpected = 0;
+    for (const it of items) {
+      const act = Math.max(0, Number(actualMap[it.id]) || 0);
+      stageActual[it.stage] = (stageActual[it.stage] || 0) + act;
+      totalActual += act;
+      if (act > 0) totalPaidExpected += safeNum(it.total);
+    }
+
+    const doneStages = stages.filter((s) => statusMap[s.step] === 'done').length;
+    const balanceRemaining = Math.max(0, safeNum(budget.grandTotal) - totalActual);
+    const paidPct = budget.grandTotal > 0 ? Math.round((totalActual / budget.grandTotal) * 100) : 0;
+    const totalMonths = budget.grandTotal > 0 ? Math.ceil(budget.grandTotal / monthlyBudget) : 0;
+
+    const maxStageTotal = Math.max(1, ...stages.map((s) => safeNum(s.total)));
+    let cumCash = 0;
+    const stageBars = stages.map((st) => {
+      const stTotal = safeNum(st.total);
+      const actS = stageActual[st.step] || 0;
+      cumCash += stTotal;
+      const estMonth = Math.max(1, Math.ceil(cumCash / monthlyBudget));
+      const pct = Math.round((stTotal / maxStageTotal) * 100);
+      const actPct = stTotal > 0 ? Math.min(100, Math.round((actS / stTotal) * 100)) : 0;
+      const curSt = statusMap[st.step] || 'pending';
+      return `
+        <div class="stage-bar-row status-${esc(curSt)}">
+          <div class="stage-bar-label">
+            <strong>${esc(st.short || st.label || `Etapa ${st.step}`)}</strong>
+            <div class="stage-meta-right">
+              <span class="month-pill" title="Mês estimado investindo ${fmtBRL(monthlyBudget)}/mês">Mês ${estMonth}</span>
+              <select class="status-select status-${esc(curSt)}" data-stage-status="${st.step}">
+                <option value="pending" ${curSt === 'pending' ? 'selected' : ''}>A fazer</option>
+                <option value="in_progress" ${curSt === 'in_progress' ? 'selected' : ''}>Em obra</option>
+                <option value="done" ${curSt === 'done' ? 'selected' : ''}>Concluída</option>
+              </select>
+            </div>
+          </div>
+          <div class="stage-bar-nums">
+            <span>Previsto: <strong>${fmtBRL(stTotal)}</strong> (${st.itemCount || 0} itens)</span>
+            <span>Pago: <strong>${fmtBRL(actS)}</strong> (${actPct}%)</span>
+          </div>
+          <div class="stage-bar-track"><div class="stage-bar-fill" style="width:${pct}%"></div></div>
+        </div>
+      `;
+    }).join('');
+
+    const itemRows = items.map((it) => {
+      const act = Math.max(0, Number(actualMap[it.id]) || 0);
+      let diffHtml = '<span class="muted">—</span>';
+      if (act > 0) {
+        const diff = act - safeNum(it.total);
+        const cls = diff > 0.5 ? 'var-over' : diff < -0.5 ? 'var-save' : 'var-ok';
+        const sign = diff > 0.5 ? '+' : '';
+        diffHtml = `<span class="${cls}">${sign}${fmtBRL(diff)}</span>`;
+      }
+      const isUnknown = it.priceType === 'unknown';
+      const priceValAttr = isUnknown && !it.unitPrice ? '' : safeNum(it.unitPrice);
+      return `
+        <tr>
+          <td><span class="tag nowrap">Etapa ${esc(it.stage)}</span></td>
+          <td>
+            <div>${esc(it.label)}</div>
+            ${it.spec ? `<small class="muted">${esc(it.spec)}</small>` : ''}
+          </td>
+          <td class="nowrap">${fmtNum(it.qty)} ${esc(it.unit)}</td>
+          <td class="nowrap">${getPriceOriginBadge(it.priceType, it.source)}</td>
+          <td>
+            <input class="price-input" type="number" step="any" min="0" data-price-key="${esc(it.priceKey)}" value="${priceValAttr}" placeholder="${isUnknown ? 'Informar' : '0'}" />
+          </td>
+          <td class="nowrap">${fmtBRL(it.materialVal)}</td>
+          <td class="nowrap">${fmtBRL(it.laborVal)}</td>
+          <td class="nowrap"><strong>${fmtBRL(it.total)}</strong></td>
+          <td>
+            <input class="actual-input" type="number" step="50" min="0" placeholder="0" data-actual-id="${esc(it.id)}" value="${act > 0 ? act : ''}" />
+          </td>
+          <td class="nowrap">${diffHtml}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const totalVariance = totalActual - totalPaidExpected;
+    const totalVarHtml = totalActual > 0
+      ? `<span class="${totalVariance > 0.5 ? 'var-over' : 'var-save'}">${totalVariance > 0.5 ? '+' : ''}${fmtBRL(totalVariance)}</span>`
+      : '<span class="muted">—</span>';
+
+    const unknownCount = Number(budget.unknownPriceCount) || 0;
+    const unknownAlertHtml = unknownCount > 0
+      ? `
+        <div class="material-box" style="margin-top:12px;border-color:rgba(245,158,11,0.45);background:rgba(245,158,11,0.08)">
+          <strong style="color:var(--accent-warm)">Atenção (${unknownCount} ${unknownCount === 1 ? 'item' : 'itens'} com preço a informar):</strong>
+          <span class="muted">Alguns itens deste projeto não possuem preço de referência padrão. Informe o valor unitário na coluna "Unit. Base (R$)" para incluí-los no total.</span>
+        </div>
+      `
+      : '';
+
+    const areaSubtitle = budget.areaBaseM2 > 0
+      ? `${fmtBRL(budget.costPerM2)}/m² (${fmtArea(budget.areaBaseM2)})`
+      : 'Sem área interna fechada';
+
+    const bySystemList = Array.isArray(budget.bySystem) ? budget.bySystem : [];
+    const bySystemHtml = bySystemList.length > 0
+      ? `
+        <div class="card">
+          <div class="card-header">
+            <h2>Custo por Sistema Construtivo (Paredes)</h2>
+            <span class="tag">${bySystemList.length} sistema(s)</span>
+          </div>
+          <div class="table-wrap" style="overflow-x:auto">
+            <table class="area-table">
+              <thead><tr><th>Sistema Construtivo</th><th>Paredes</th><th>Área Líquida</th><th>Material</th><th>Mão de Obra</th><th>Subtotal</th></tr></thead>
+              <tbody>
+                ${bySystemList.map((sy) => `
+                  <tr>
+                    <td><strong>${esc(WALL_SYSTEM_LABELS[sy.systemId] || sy.systemId)}</strong></td>
+                    <td>${sy.wallsCount}</td>
+                    <td class="nowrap">${fmtArea(sy.netAreaM2)}</td>
+                    <td class="nowrap">${fmtBRL(sy.materialTotal)}</td>
+                    <td class="nowrap">${fmtBRL(sy.laborTotal)}</td>
+                    <td class="nowrap"><strong>${fmtBRL(sy.total)}</strong></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `
+      : '';
+
+    host.innerHTML = `
+      <div class="section-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2>Estimativa de Custos &amp; Gestão Real — ${esc(projectName)}</h2>
+            <div class="budget-actions">
+              <span class="tag">${esc(budget.region || 'Brasil (estimativa preliminar)')}</span>
+              <button id="btnResetPrices" class="mini-btn">Restaurar Preços Padrão</button>
+              <button id="btnExportCsv" class="tool-btn">Exportar .CSV</button>
+            </div>
+          </div>
+
+          <div class="budget-controls">
+            <label class="ctrl-field">
+              <span>Padrão de Acabamento</span>
+              <select id="selFinish">${finishOpts}</select>
+            </label>
+            <label class="layer-toggle"><input type="checkbox" id="chkSite" ${includeSite ? 'checked' : ''} /> <span>Incluir Terreno &amp; Externos</span></label>
+            <label class="layer-toggle"><input type="checkbox" id="chkFurnBudget" ${includeFurniture ? 'checked' : ''} /> <span>Incluir Mobiliário</span></label>
+            <label class="layer-toggle"><input type="checkbox" id="chkLabor" ${includeLabor ? 'checked' : ''} /> <span>Incluir Mão de Obra</span></label>
+          </div>
+
+          ${unknownAlertHtml}
+
+          <div class="eng-kpis" style="margin-top:12px">
+            <div class="kpi-box"><span class="kpi-label">Total Previsto</span><strong style="font-size:17px">${fmtBRL(budget.grandTotal)}</strong><small class="muted">${areaSubtitle}</small></div>
+            <div class="kpi-box"><span class="kpi-label">Pago Real</span><strong style="font-size:17px;color:#34d399">${fmtBRL(totalActual)}</strong><small class="muted">${paidPct}% do previsto</small></div>
+            <div class="kpi-box"><span class="kpi-label">Saldo a Investir</span><strong style="font-size:17px;color:#38bdf8">${fmtBRL(balanceRemaining)}</strong><small class="muted">Mat: ${fmtBRL(budget.totalMaterial)} · MO: ${fmtBRL(budget.totalLabor)}</small></div>
+            <div class="kpi-box"><span class="kpi-label">Progresso das Etapas</span><strong style="font-size:17px">${doneStages}/${stages.length} concl.</strong><small class="muted">${totalMonths > 0 ? `Prazo caixa: ~${totalMonths} meses` : 'Sem saldo previsto'}</small></div>
+          </div>
+        </div>
+
+        ${stages.length > 0 ? `
+          <div class="card">
+            <div class="card-header">
+              <h2>Distribuição, Checklist &amp; Fluxo de Caixa por Etapa</h2>
+              <div class="cashflow-bar">
+                <label for="inpMonthlyBudget">Aporte mensal (R$):</label>
+                <input id="inpMonthlyBudget" class="price-input" type="number" step="1000" min="1000" value="${monthlyBudget}" />
+                <span class="tag">${totalMonths > 0 ? `Obra completa em ~${totalMonths} meses` : 'Sem desembolso previsto'}</span>
+              </div>
+            </div>
+            <div class="stage-bars-grid">${stageBars}</div>
+          </div>
+        ` : ''}
+
+        ${bySystemHtml}
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Planilha Detalhada (Previsto vs. Pago Real)</h2>
+            <span class="tag">${items.length} itens · lance o Pago Real conforme comprar</span>
+          </div>
+          ${items.length > 0 ? `
+            <div class="table-wrap" style="overflow-x:auto">
+              <table class="area-table">
+                <thead>
+                  <tr>
+                    <th>Etapa</th>
+                    <th>Descrição</th>
+                    <th>Qtd.</th>
+                    <th>Origem</th>
+                    <th>Unit. Base (R$)</th>
+                    <th>Material</th>
+                    <th>Mão de Obra</th>
+                    <th>Previsto</th>
+                    <th>Pago Real (R$)</th>
+                    <th>Desvio</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${itemRows}
+                  <tr class="total-row">
+                    <td colspan="5">TOTAL GERAL</td>
+                    <td class="nowrap">${fmtBRL2(budget.totalMaterial)}</td>
+                    <td class="nowrap">${fmtBRL2(budget.totalLabor)}</td>
+                    <td class="nowrap">${fmtBRL2(budget.grandTotal)}</td>
+                    <td class="nowrap">${fmtBRL2(totalActual)}</td>
+                    <td class="nowrap">${totalVarHtml}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          ` : '<p class="muted" style="font-size:12.5px;margin:4px 0 0">Todos os grupos deste orçamento estão ocultos pelos filtros acima.</p>'}
+        </div>
+      </div>
+    `;
+
+    const selFinish = document.getElementById('selFinish');
+    if (selFinish && cbs.onChangeFinish) {
+      selFinish.addEventListener('change', (e) => cbs.onChangeFinish(e.target.value));
+    }
+    const chkSite = document.getElementById('chkSite');
+    if (chkSite && cbs.onToggleOpt) {
+      chkSite.addEventListener('change', (e) => cbs.onToggleOpt('includeSite', e.target.checked));
+    }
+    const chkFurn = document.getElementById('chkFurnBudget');
+    if (chkFurn && cbs.onToggleOpt) {
+      chkFurn.addEventListener('change', (e) => cbs.onToggleOpt('includeFurniture', e.target.checked));
+    }
+    const chkLabor = document.getElementById('chkLabor');
+    if (chkLabor && cbs.onToggleOpt) {
+      chkLabor.addEventListener('change', (e) => cbs.onToggleOpt('includeLabor', e.target.checked));
+    }
+    const btnReset = document.getElementById('btnResetPrices');
+    if (btnReset && cbs.onResetPrices) {
+      btnReset.addEventListener('click', cbs.onResetPrices);
+    }
+    const btnExport = document.getElementById('btnExportCsv');
+    if (btnExport && cbs.onExportCsv) {
+      btnExport.addEventListener('click', cbs.onExportCsv);
+    }
+    const inpMonthly = document.getElementById('inpMonthlyBudget');
+    if (inpMonthly && cbs.onChangeMonthlyBudget) {
+      inpMonthly.addEventListener('change', (e) => {
+        cbs.onChangeMonthlyBudget(Math.max(1000, parseFloat(e.target.value) || 15000));
+      });
+    }
+    host.querySelectorAll('[data-stage-status]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        if (cbs.onChangeStageStatus) {
+          cbs.onChangeStageStatus(parseInt(sel.getAttribute('data-stage-status'), 10), sel.value);
+        }
+      });
+    });
+    host.querySelectorAll('.price-input[data-price-key]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        if (cbs.onEditPrice) {
+          const parsed = parseFloat(inp.value);
+          cbs.onEditPrice(inp.getAttribute('data-price-key'), Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+        }
+      });
+    });
+    host.querySelectorAll('.actual-input[data-actual-id]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        if (cbs.onEditActualSpent) {
+          cbs.onEditActualSpent(inp.getAttribute('data-actual-id'), Math.max(0, parseFloat(inp.value) || 0));
+        }
+      });
+    });
+  }
+
   function renderBudgetView(host, budget, state, callbacks) {
+    const isDynamic = Boolean(budget && Array.isArray(budget.stages));
+    if (isDynamic) {
+      renderDynamicBudgetView(host, budget, state, callbacks);
+      return;
+    }
+
     const finishOpts = Object.values(CasaBudget.FINISH_MULTIPLIERS)
       .map((f) => `<option value="${f.key}" ${state.finishLevel === f.key ? 'selected' : ''}>${f.label}</option>`)
       .join('');
@@ -883,7 +1912,34 @@
     });
   }
 
-  function buildDossierHtml(layout, footings, budget, state, svgHouseHtml, svgLotHtml) {
+  function buildArchDossierHtml(state, svgHouseHtml, archData) {
+    const name = esc((state && state.activeProjectName) || 'Projeto');
+    const dateStr = new Date().toLocaleDateString('pt-BR');
+    const q = archData.projectQuantities || { isEmpty: true, items: [], summary: {} };
+    const b = archData.archBudget || { isEmpty: true, items: [], grandTotal: 0 };
+    const sm = q.summary || {};
+    const itemRows = (q.items || []).map((it) => `<tr><td>${esc(it.stageLabel || '')}</td><td>${esc(it.name)}</td><td>${fmtNum(it.purchaseQuantity)} ${esc(it.commercialUnit || it.unit || '')}</td></tr>`).join('');
+    const budRows = (b.items || []).map((it) => `<tr><td>${esc(it.label)}</td><td>${fmtNum(it.qty)} ${esc(it.unit)}</td><td>${fmtBRL2(it.unitPrice)}</td><td>${fmtBRL2(it.total)}</td></tr>`).join('');
+    const site = archData.archModel && archData.archModel.site;
+    const siteTxt = site && site.lot ? `Terreno ${fmtNum(site.lot.width)} × ${fmtNum(site.lot.length)} m` : 'Sem terreno vinculado';
+    return `
+      <div class="dossier-page">
+        <header class="dossier-head"><h1>Dossiê Técnico &amp; Orçamento — ${name}</h1><p class="muted">Emitido em ${dateStr} · ${esc(siteTxt)}</p></header>
+        <section><h2>Planta 2D</h2><div class="dossier-svg">${svgHouseHtml || '<p class="muted">Sem planta.</p>'}</div></section>
+        <section><h2>Resumo</h2>
+          <p>Área interna: ${fmtNum(sm.internalAreaM2 || 0)} m² · Área externa: ${fmtNum(sm.externalAreaM2 || 0)} m²</p></section>
+        <section><h2>Quantitativos</h2>
+          ${itemRows ? `<table class="dossier-table"><thead><tr><th>Etapa</th><th>Item</th><th>Compra</th></tr></thead><tbody>${itemRows}</tbody></table>` : '<p class="muted">Nenhum item.</p>'}</section>
+        <section><h2>Orçamento Estimado</h2>
+          ${budRows ? `<table class="dossier-table"><thead><tr><th>Item</th><th>Qtd.</th><th>Unit.</th><th>Total</th></tr></thead><tbody>${budRows}<tr class="dossier-total"><td colspan="3">TOTAL GERAL ESTIMADO</td><td>${fmtBRL2(b.grandTotal || 0)}</td></tr></tbody></table>` : '<p class="muted">Orçamento vazio (R$ 0,00).</p>'}
+          <p class="dossier-note"><strong>Nota técnica:</strong> estimativas preliminares; validar com projeto executivo (ART/RRT).</p></section>
+      </div>`;
+  }
+
+  function buildDossierHtml(layout, footings, budget, state, svgHouseHtml, svgLotHtml, archData) {
+    if (state && state.projectMode === 'free_cad' && archData) {
+      return buildArchDossierHtml(state, svgHouseHtml, archData);
+    }
     const L = layout.constants.LOT;
     const s = layout.summary;
     const elec = CasaData.computeElectricalTakeoff(layout);
@@ -982,6 +2038,7 @@
 
   root.SectionRenderer = {
     renderEngineeringView,
+    renderArchEngineeringView,
     renderBudgetView,
     buildDossierHtml,
     // Alias de compatibilidade

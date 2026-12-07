@@ -565,6 +565,176 @@
     };
   }
 
+  function cloneSite(site) {
+    return site ? JSON.parse(JSON.stringify(site)) : null;
+  }
+
+  function resolveArchModel(ref) {
+    return ref || root.CasaArchModel || (typeof require === 'function' ? require('./arch-model.js') : null);
+  }
+
+  function createSetSiteCommand(project, nextSiteInput, CasaArchModelRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    const prevSite = cloneSite(project.site);
+    const builtNext = nextSiteInput ? Arch.createSite(nextSiteInput) : null;
+    return {
+      type: 'set_site',
+      description: builtNext ? 'Configurar terreno do projeto' : 'Remover terreno do projeto',
+      execute() {
+        project.site = cloneSite(builtNext);
+      },
+      undo() {
+        project.site = cloneSite(prevSite);
+      },
+    };
+  }
+
+  function createUpdateSiteLotCommand(project, patch, CasaArchModelRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    if (!project.site || !project.site.lot) {
+      throw new Error('Terreno não configurado no projeto.');
+    }
+    const prevLot = JSON.parse(JSON.stringify(project.site.lot));
+    const nextLot = Arch.createSiteLot(Object.assign({}, prevLot, patch || {}));
+    return {
+      type: 'update_site_lot',
+      description: 'Atualizar dimensões/orientação do terreno',
+      execute() {
+        project.site.lot = JSON.parse(JSON.stringify(nextLot));
+      },
+      undo() {
+        project.site.lot = JSON.parse(JSON.stringify(prevLot));
+      },
+    };
+  }
+
+  function createSetPlacementCommand(project, placementPatch, CasaArchModelRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    const prevSite = cloneSite(project.site);
+    return {
+      type: 'set_placement',
+      description: 'Posicionar edificação no terreno',
+      execute() {
+        Arch.setBuildingPlacement(project, placementPatch);
+      },
+      undo() {
+        project.site = cloneSite(prevSite);
+      },
+    };
+  }
+
+  function createAddSiteElementCommand(project, elementInput, CasaArchModelRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    if (!project.site) {
+      throw new Error('Defina o terreno antes de adicionar elementos externos.');
+    }
+    const element = Arch.createSiteElement(elementInput);
+    return {
+      type: 'add_site_element',
+      description: `Adicionar elemento externo (${element.label})`,
+      execute() {
+        if (!project.site.elements.some((e) => e.id === element.id)) {
+          project.site.elements.push(JSON.parse(JSON.stringify(element)));
+        }
+      },
+      undo() {
+        project.site.elements = project.site.elements.filter((e) => e.id !== element.id);
+      },
+      element,
+    };
+  }
+
+  function createUpdateSiteElementCommand(project, elementId, patch, CasaArchModelRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    if (!project.site) throw new Error('Terreno não configurado.');
+    const idx = project.site.elements.findIndex((e) => e.id === elementId);
+    if (idx < 0) throw new Error(`Elemento externo não encontrado: ${elementId}`);
+    const prev = JSON.parse(JSON.stringify(project.site.elements[idx]));
+    const next = Arch.createSiteElement(Object.assign({}, prev, patch || {}, { id: elementId }));
+    return {
+      type: 'update_site_element',
+      description: `Editar elemento externo (${next.label})`,
+      execute() {
+        const curIdx = project.site.elements.findIndex((e) => e.id === elementId);
+        if (curIdx >= 0) project.site.elements[curIdx] = JSON.parse(JSON.stringify(next));
+      },
+      undo() {
+        const curIdx = project.site.elements.findIndex((e) => e.id === elementId);
+        if (curIdx >= 0) project.site.elements[curIdx] = JSON.parse(JSON.stringify(prev));
+      },
+    };
+  }
+
+  function createRemoveSiteElementCommand(project, elementId) {
+    if (!project.site) throw new Error('Terreno não configurado.');
+    const idx = project.site.elements.findIndex((e) => e.id === elementId);
+    if (idx < 0) throw new Error(`Elemento externo não encontrado: ${elementId}`);
+    const removed = JSON.parse(JSON.stringify(project.site.elements[idx]));
+    return {
+      type: 'remove_site_element',
+      description: `Remover elemento externo (${removed.label})`,
+      execute() {
+        project.site.elements = project.site.elements.filter((e) => e.id !== elementId);
+      },
+      undo() {
+        if (!project.site.elements.some((e) => e.id === elementId)) {
+          project.site.elements.splice(Math.min(idx, project.site.elements.length), 0, JSON.parse(JSON.stringify(removed)));
+        }
+      },
+    };
+  }
+
+  function createSetWallAssemblyCommand(project, wallId, assemblyId, assemblyParams, resolvedThickness, meta) {
+    const lvl = resolveLevel(project);
+    const wall = (lvl.entities.walls || []).find((w) => w.id === wallId);
+    if (!wall) throw new Error(`Parede não encontrada: ${wallId}`);
+    const m = meta && typeof meta === 'object' ? meta : {};
+    const prev = {
+      assemblyId: wall.assemblyId || null,
+      assemblyParams: wall.assemblyParams ? JSON.parse(JSON.stringify(wall.assemblyParams)) : null,
+      thickness: wall.thickness,
+      constructionSystemId: wall.constructionSystemId,
+      materialId: wall.materialId,
+    };
+    const nextParams = assemblyParams ? JSON.parse(JSON.stringify(assemblyParams)) : null;
+    return {
+      type: 'set_wall_assembly',
+      description: assemblyId ? `Vincular composição ${assemblyId}` : 'Remover composição da parede',
+      execute() {
+        wall.assemblyId = assemblyId || null;
+        wall.assemblyParams = nextParams ? JSON.parse(JSON.stringify(nextParams)) : null;
+        if (m.constructionSystemId) {
+          wall.constructionSystemId = m.constructionSystemId;
+        } else if (assemblyId === 'wall-drywall-standard') {
+          wall.constructionSystemId = 'drywall';
+        } else if (assemblyId === 'wall-masonry-ceramic') {
+          wall.constructionSystemId = 'alvenaria';
+        } else if (assemblyId === 'wall-steel-frame') {
+          wall.constructionSystemId = 'steel_frame';
+        } else if (assemblyId === 'wall-container-40hc') {
+          wall.constructionSystemId = 'container';
+        } else if (assemblyId === 'wall-wood-frame') {
+          wall.constructionSystemId = 'madeira';
+        }
+        if (m.materialId) {
+          wall.materialId = m.materialId;
+        } else if (assemblyId === 'wall-drywall-standard') {
+          wall.materialId = 'drywall';
+        }
+        if (Number(resolvedThickness) > 0) {
+          wall.thickness = Math.round(Number(resolvedThickness) * 1000) / 1000;
+        }
+      },
+      undo() {
+        wall.assemblyId = prev.assemblyId;
+        wall.assemblyParams = prev.assemblyParams ? JSON.parse(JSON.stringify(prev.assemblyParams)) : null;
+        wall.thickness = prev.thickness;
+        wall.constructionSystemId = prev.constructionSystemId;
+        wall.materialId = prev.materialId;
+      },
+    };
+  }
+
   const api = {
     createCommandManager,
     createAddWallCommand,
@@ -578,6 +748,13 @@
     createSplitWallCommand,
     createMergeWallsCommand,
     createSetMaterialCommand,
+    createSetWallAssemblyCommand,
+    createSetSiteCommand,
+    createUpdateSiteLotCommand,
+    createSetPlacementCommand,
+    createAddSiteElementCommand,
+    createUpdateSiteElementCommand,
+    createRemoveSiteElementCommand,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

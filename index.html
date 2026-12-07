@@ -7,7 +7,7 @@
   <title>GarCAD — Planejamento Arquitetônico 2D/3D</title>
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css?v=24" />
+  <link rel="stylesheet" href="styles.css?v=28" />
   <script type="importmap">
     {
       "imports": {
@@ -102,12 +102,22 @@
         </button>
       </div>
 
-      <button id="btnClientAccount" class="client-avatar-btn" type="button" title="Conta do cliente (em breve)" aria-label="Conta do cliente (em breve)">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
-          <circle cx="12" cy="7" r="4"/>
-        </svg>
-      </button>
+      <div class="owner-switcher-wrap">
+        <button id="btnClientAccount" class="client-avatar-btn" type="button" title="Trocar perfil / workspace local" aria-label="Perfil local" aria-haspopup="true" aria-expanded="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
+            <circle cx="12" cy="7" r="4"/>
+          </svg>
+        </button>
+        <div id="ownerMenu" class="owner-menu hidden" role="menu" aria-label="Perfis locais">
+          <div class="owner-menu-title">Perfis / Pessoas (Isolado)</div>
+          <div id="ownerList"></div>
+          <div class="owner-create-row">
+            <input id="inpNewOwnerName" type="text" maxlength="40" placeholder="Novo perfil (ex: Maria)" />
+            <button id="btnCreateOwner" type="button" class="mini-btn accent">Criar</button>
+          </div>
+        </div>
+      </div>
     </header>
 
     <!-- Conteúdo Principal -->
@@ -180,8 +190,8 @@
                 <p class="muted">Gerencie projetos locais em IndexedDB. O template original Casa Container v14 permanece preservado.</p>
               </div>
               <div class="dashboard-actions">
-                <button id="btnDashNewTemplate" class="tool-btn active">+ Novo (Casa Container v14)</button>
-                <button id="btnDashNewGeneric" class="tool-btn">+ Novo (Edificação Genérica CAD)</button>
+                <button id="btnDashNewEmpty" class="tool-btn">Criar projeto vazio</button>
+                <button id="btnDashNewFromTemplate" class="tool-btn active">Criar a partir de template</button>
                 <button id="btnDashImport" class="tool-btn">Importar .JSON</button>
               </div>
             </div>
@@ -219,55 +229,135 @@
           </div>
         </div>
 
-        <!-- Vista 3D WebGL + Etapas da Obra -->
+        <!-- Vista 3D WebGL + Controles Agrupados GarCAD -->
         <div id="view3d" class="view-panel">
           <canvas id="canvas3d"></canvas>
 
-          <div class="floating-controls top-left">
-            <button class="preset-btn active" data-preset="casa">Fachada &amp; Varanda</button>
-            <button class="preset-btn" data-preset="recepcao">Recepção</button>
-            <button class="preset-btn" data-preset="interior">Interior Sala/Coz.</button>
-            <button class="preset-btn" data-preset="cozinha">Ilha Cozinha</button>
-            <button class="preset-btn" data-preset="suite">Suíte &amp; Closet</button>
-            <button class="preset-btn" data-preset="steelframe">Steel Frame (Sem Telhas)</button>
-            <button class="preset-btn" data-preset="corredor">Passarela &amp; Cascata</button>
-            <button class="preset-btn" data-preset="terreno">Terreno 50×10m</button>
-            <button class="preset-btn" data-preset="garagem">Garagem &amp; Portão</button>
-            <button class="preset-btn" data-preset="sapatas">Sapatas</button>
-            <button class="preset-btn" data-preset="patio">Pátio</button>
-            <button class="preset-btn" data-preset="topo">Topo</button>
-            <button id="btnToggleRoof" class="preset-btn accent">Cortar Telhado</button>
-            <button id="btnFirstPerson" class="preset-btn accent" title="Caminhar em 1ª pessoa (1,65 m) usando WASD + mouse">1ª Pessoa</button>
-            <button id="btnPlumbingOnly" class="preset-btn accent" title="Isolar apenas a rede hidráulica, esgoto e ventilação em 3D">Encanamento 3D</button>
-            <button id="btnElectricalOnly" class="preset-btn accent" title="Isolar apenas eletrodutos, QDC, luzes e tomadas em 3D">Elétrica 3D</button>
-            <button id="btnShowOutlets" class="preset-btn active" title="Mostrar ou ocultar tomadas ABNT 3D nas paredes">Tomadas 3D</button>
-            <button id="btnSnap3d" class="preset-btn" title="Salvar imagem PNG limpa da vista 3D atual">Foto 3D</button>
-          </div>
-
-          <div id="solarControl3d" class="solar-control">
-            <div class="solar-head">
-              <strong>☀ Simulador Solar</strong>
-              <span id="valSolarReadout">10h30 · N 0°</span>
-            </div>
-            <div class="solar-sliders">
-              <label><span>Hora</span><input id="slSolarHour" type="range" min="6" max="18" step="0.25" value="10.5" /></label>
-              <label><span>Norte</span><input id="slNorthDeg" type="range" min="0" max="345" step="15" value="0" /></label>
-            </div>
-          </div>
-
-          <div id="palettePanel3d" class="palette-control">
-            <div class="palette-head">
-              <strong>Cores em Tempo Real</strong>
-              <button id="btnPaletteToggle" class="mini-btn" title="Recolher">&#9662;</button>
-            </div>
-            <div class="palette-body" id="paletteBody3d">
-              <div class="palette-swatches" id="paletteSwatches"></div>
-              <div class="palette-presets">
-                <span class="palette-cap">Presets</span>
-                <div id="palettePresets" class="palette-preset-grid"></div>
+          <div class="toolbar-3d" role="toolbar" aria-label="Controles da Obra 3D">
+            <!-- Grupo 1: Câmeras -->
+            <div class="tb3d-group" id="grpCameras3d">
+              <button id="btnCamMenu3d" class="tb3d-btn" data-pop-target="popCameras3d" title="Selecionar câmera e enquadramento">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+                <span>Câmeras ▾</span>
+              </button>
+              <div id="popCameras3d" class="pop-3d hidden" role="menu">
+                <div class="pop-3d-title">Vistas Padrão</div>
+                <div class="pop-3d-grid">
+                  <button class="preset-btn active" data-std-cam="perspectiva">Perspectiva</button>
+                  <button class="preset-btn" data-std-cam="fachada">Fachada</button>
+                  <button class="preset-btn" data-std-cam="fundos">Fundos</button>
+                  <button class="preset-btn" data-std-cam="lateral_esquerda">Lat. Esquerda</button>
+                  <button class="preset-btn" data-std-cam="lateral_direita">Lat. Direita</button>
+                  <button class="preset-btn" data-std-cam="superior">Superior</button>
+                  <button class="preset-btn" data-std-cam="isometrica">Isométrica</button>
+                </div>
+                <div class="pop-3d-title" style="margin-top:8px">Enquadramento</div>
+                <div class="pop-3d-grid">
+                  <button id="btnFrameProject3d" class="preset-btn">Enquadrar Projeto</button>
+                  <button id="btnFrameSelected3d" class="preset-btn">Enquadrar Seleção</button>
+                </div>
+                <div class="v14-only-3d">
+                  <div class="pop-3d-title" style="margin-top:8px">Vistas Casa Container v14</div>
+                  <div class="pop-3d-grid">
+                    <button class="preset-btn" data-preset="casa">Fachada &amp; Varanda</button>
+                    <button class="preset-btn" data-preset="recepcao">Recepção</button>
+                    <button class="preset-btn" data-preset="interior">Interior Sala/Coz.</button>
+                    <button class="preset-btn" data-preset="cozinha">Ilha Cozinha</button>
+                    <button class="preset-btn" data-preset="suite">Suíte &amp; Closet</button>
+                    <button class="preset-btn" data-preset="steelframe">Steel Frame</button>
+                    <button class="preset-btn" data-preset="corredor">Passarela &amp; Cascata</button>
+                    <button class="preset-btn" data-preset="terreno">Terreno 50×10m</button>
+                    <button class="preset-btn" data-preset="garagem">Garagem &amp; Portão</button>
+                    <button class="preset-btn" data-preset="sapatas">Sapatas</button>
+                    <button class="preset-btn" data-preset="patio">Pátio</button>
+                    <button class="preset-btn" data-preset="topo">Topo</button>
+                  </div>
+                </div>
               </div>
-              <button id="btnPaletteReset" class="mini-btn" style="width:100%;margin-top:6px">Restaurar padrao</button>
-              <p class="palette-note">Cores salvas neste navegador (localStorage).</p>
+            </div>
+
+            <!-- Grupo 2: Navegação -->
+            <div class="tb3d-group" id="grpNav3d">
+              <button id="btnNavOrbit3d" class="tb3d-btn active" title="Modo Orbitar (botão esquerdo)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a9 9 0 0 0-14.8 0"/><path d="M4.6 9a9 9 0 0 1 14.8 0"/></svg>
+                <span>Orbit</span>
+              </button>
+              <button id="btnNavPan3d" class="tb3d-btn" title="Modo Pan / Arrastar vista">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l-3 3 3 3"/><path d="M9 5l3-3 3 3"/><path d="M15 19l-3 3-3-3"/><path d="M19 9l3 3-3 3"/><path d="M2 12h20"/><path d="M12 2v20"/></svg>
+                <span>Pan</span>
+              </button>
+              <button id="btnZoomIn3d" class="tb3d-btn icon-only" title="Aproximar Zoom 3D">+</button>
+              <button id="btnZoomOut3d" class="tb3d-btn icon-only" title="Afastar Zoom 3D">−</button>
+              <button id="btnQuickFrame3d" class="tb3d-btn" title="Enquadrar projeto inteiro">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+                <span>Enquadrar</span>
+              </button>
+            </div>
+
+            <!-- Grupo 3: Modos de Visualização -->
+            <div class="tb3d-group" id="grpModes3d">
+              <button id="btnModeFull3d" class="tb3d-btn active" title="Modelo completo">Completo</button>
+              <button id="btnModeStruct3d" class="tb3d-btn" title="Visualizar estrutura (sem acabamentos/móveis)">Estrutura</button>
+              <button id="btnToggleRoof" class="tb3d-btn" title="Cortar telhado / altura de corte">Telhado</button>
+              <button id="btnFirstPerson" class="tb3d-btn" title="Caminhar em 1ª pessoa (WASD + mouse)">1ª Pessoa</button>
+              <button id="btnPlumbingOnly" class="tb3d-btn v14-only-3d" title="Isolar rede hidráulica 3D">Hidráulica</button>
+              <button id="btnElectricalOnly" class="tb3d-btn v14-only-3d" title="Isolar rede elétrica 3D">Elétrica</button>
+            </div>
+
+            <!-- Grupo 4: Apresentação (Popovers Exclusivos) -->
+            <div class="tb3d-group" id="grpPres3d">
+              <button id="btnPopLight3d" class="tb3d-btn" data-pop-target="popLight3d" title="Iluminação e tomadas 3D">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2h6c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>
+                <span>Luz ▾</span>
+              </button>
+              <div id="popLight3d" class="pop-3d pop-right hidden">
+                <div class="pop-3d-title">Iluminação</div>
+                <div class="pop-3d-col">
+                  <button id="btnNight3dSync" class="preset-btn">Alternar Dia / Noite</button>
+                  <button id="btnShowOutlets" class="preset-btn active v14-only-3d">Tomadas ABNT 3D</button>
+                </div>
+              </div>
+
+              <button id="btnPopSolar3d" class="tb3d-btn" data-pop-target="solarControl3d" title="Simulador solar (hora e Norte)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+                <span>Solar ▾</span>
+              </button>
+              <div id="solarControl3d" class="pop-3d pop-right solar-control hidden">
+                <div class="solar-head">
+                  <strong>☀ Simulador Solar</strong>
+                  <span id="valSolarReadout">10h30 · N 0°</span>
+                </div>
+                <div class="solar-sliders">
+                  <label><span>Hora</span><input id="slSolarHour" type="range" min="6" max="18" step="0.25" value="10.5" /></label>
+                  <label><span>Norte</span><input id="slNorthDeg" type="range" min="0" max="345" step="15" value="0" /></label>
+                </div>
+              </div>
+
+              <button id="btnPopPalette3d" class="tb3d-btn" data-pop-target="palettePanel3d" title="Materiais e cores em tempo real">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-5.2-4.5-9.6-10-9.6z"/></svg>
+                <span>Cores ▾</span>
+              </button>
+              <div id="palettePanel3d" class="pop-3d pop-right palette-control hidden">
+                <div class="palette-head">
+                  <strong>Cores em Tempo Real</strong>
+                  <button id="btnPaletteToggle" class="mini-btn" title="Recolher">&#9662;</button>
+                </div>
+                <div class="palette-body" id="paletteBody3d">
+                  <div class="palette-swatches" id="paletteSwatches"></div>
+                  <div class="palette-presets">
+                    <span class="palette-cap">Presets</span>
+                    <div id="palettePresets" class="palette-preset-grid"></div>
+                  </div>
+                  <button id="btnPaletteReset" class="mini-btn" style="width:100%;margin-top:6px">Restaurar padrao</button>
+                  <p class="palette-note">Cores salvas neste navegador.</p>
+                </div>
+              </div>
+
+              <button id="btnPopStages3d" class="tb3d-btn v14-only-3d" data-pop-target="stepperPanel3d" title="Simulador de etapas construtivas">Etapas ▾</button>
+              <button id="btnSnap3d" class="tb3d-btn" title="Salvar imagem PNG da vista 3D atual">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>PNG</span>
+              </button>
             </div>
           </div>
 
@@ -307,7 +397,7 @@
           </div>
 
           <!-- Simulador de Etapas da Construção -->
-          <div class="stepper-panel">
+          <div id="stepperPanel3d" class="stepper-panel pop-3d v14-only-3d hidden">
             <div class="stepper-top">
               <div class="stepper-pills" id="stagePills"></div>
               <div class="stepper-nav">
@@ -340,11 +430,11 @@
       <aside id="sidebar" class="sidebar">
         <div class="kpi-strip">
           <div class="kpi-box">
-            <span class="kpi-label">Casa Interna</span>
+            <span id="kpiInternalLabel" class="kpi-label">Casa Interna</span>
             <strong id="kpiInternal">80,49 m²</strong>
           </div>
           <div class="kpi-box">
-            <span class="kpi-label">Varanda</span>
+            <span id="kpiExternalLabel" class="kpi-label">Varanda</span>
             <strong id="kpiDeck">17,45 m²</strong>
           </div>
           <div class="kpi-box clickable" id="kpiBudgetBox" title="Abrir Orçamento detalhado">
@@ -409,6 +499,80 @@
           <p class="cad-params-hint muted" data-param-tools="select pan">Clique em um elemento na planta para editar propriedades ou selecione uma ferramenta de desenho na barra lateral.</p>
 
           <button id="btnDetectRooms" class="mini-btn accent" data-param-tools="select room wall" style="width:100%;margin-top:8px">Detectar Cômodos (Paredes)</button>
+
+          <div class="cad-layers-grid" aria-label="Camadas da Planta 2D">
+            <label><input id="chkCadGrid" type="checkbox" checked /> Grade</label>
+            <label><input id="chkCadDims" type="checkbox" checked /> Cotas</label>
+            <label><input id="chkCadFurn" type="checkbox" checked /> Móveis</label>
+            <label><input id="chkCadSite" type="checkbox" checked /> Terreno</label>
+          </div>
+        </div>
+
+        <div id="siteParamsPanel" class="panel-section cad-only">
+          <div class="section-title-row">
+            <span class="section-title">Terreno &amp; Implantação</span>
+            <button id="btnRemoveSite" class="mini-btn hidden" title="Remover terreno do projeto">Remover</button>
+          </div>
+          <div id="siteEmptyBox">
+            <p class="muted" style="font-size:11.5px;margin-bottom:8px;">Projeto sem terreno configurado. Informe as dimensões para implantar o lote na Planta 2D e Obra 3D.</p>
+            <div class="cad-params-grid">
+              <label class="cad-param-field">
+                <span>Largura (m)</span>
+                <input id="siteInitW" type="number" step="0.5" min="1" max="500" placeholder="Ex: 12" />
+              </label>
+              <label class="cad-param-field">
+                <span>Compr. (m)</span>
+                <input id="siteInitL" type="number" step="0.5" min="1" max="500" placeholder="Ex: 25" />
+              </label>
+            </div>
+            <button id="btnEnableSite" class="mini-btn accent" style="width:100%;margin-top:6px">Definir Terreno</button>
+          </div>
+
+          <div id="siteActiveBox" class="hidden">
+            <div class="cad-params-grid">
+              <label class="cad-param-field">
+                <span>Largura (m)</span>
+                <input id="siteLotW" type="number" step="0.1" min="1" max="500" />
+              </label>
+              <label class="cad-param-field">
+                <span>Compr. (m)</span>
+                <input id="siteLotL" type="number" step="0.1" min="1" max="500" />
+              </label>
+              <label class="cad-param-field" style="grid-column:span 2">
+                <span>Orientação da rua</span>
+                <select id="siteStreetOrient">
+                  <option value="south">Sul (frente inferior)</option>
+                  <option value="north">Norte (frente superior)</option>
+                  <option value="east">Leste (frente direita)</option>
+                  <option value="west">Oeste (frente esquerda)</option>
+                </select>
+              </label>
+              <label class="cad-param-field">
+                <span>Casa X (m)</span>
+                <input id="sitePlaceX" type="number" step="0.1" />
+              </label>
+              <label class="cad-param-field">
+                <span>Casa Y (m)</span>
+                <input id="sitePlaceY" type="number" step="0.1" />
+              </label>
+              <label class="cad-param-field">
+                <span>Rotação (°)</span>
+                <input id="sitePlaceRot" type="number" step="1" min="-180" max="180" />
+              </label>
+              <div class="cad-param-field" style="justify-content:flex-end">
+                <button id="btnApplySite" class="mini-btn accent" style="height:29px">Aplicar</button>
+              </div>
+            </div>
+
+            <div id="siteSetbacksSummary" class="inspector-card compact" style="margin-top:8px;font-size:11.5px;"></div>
+
+            <div style="display:flex;gap:4px;margin-top:8px;">
+              <button id="btnAddExtSidewalk" class="mini-btn" style="flex:1">+ Calçada</button>
+              <button id="btnAddExtGarage" class="mini-btn" style="flex:1">+ Garagem</button>
+              <button id="btnAddExtGarden" class="mini-btn" style="flex:1">+ Jardim</button>
+            </div>
+            <div id="siteElementsList" style="margin-top:6px;display:flex;flex-direction:column;gap:4px;"></div>
+          </div>
         </div>
 
         <div id="furniturePanel" class="panel-section hidden">
@@ -532,6 +696,89 @@
     </main>
   </div>
 
+  <!-- Modal Criação de Projeto (Vazio ou Template) -->
+  <div id="projectCreateModal" class="create-modal hidden" role="dialog" aria-modal="true" aria-label="Novo Projeto GarCAD">
+    <div class="create-dialog">
+      <div class="create-header">
+        <div>
+          <h3>Novo Projeto GarCAD</h3>
+          <p class="muted">Escolha iniciar com prancha limpa ou a partir de um template arquitetônico.</p>
+        </div>
+        <button id="btnCloseCreateModal" class="icon-btn" title="Fechar">✕</button>
+      </div>
+
+      <div class="create-mode-tabs">
+        <button id="btnCreateModeEmpty" type="button" class="tool-btn">Projeto Vazio</button>
+        <button id="btnCreateModeTemplate" type="button" class="tool-btn active">A partir de Template</button>
+      </div>
+
+      <div id="templateGallerySection" class="create-section">
+        <div class="section-title">Galeria de Templates</div>
+        <div id="templateGallery" class="template-gallery"></div>
+      </div>
+
+      <form id="projectCreateForm" class="create-form" novalidate>
+        <div class="create-form-grid">
+          <label class="create-field create-span-2">
+            <span>Nome do projeto</span>
+            <input id="createProjName" type="text" maxlength="80" placeholder="Novo projeto" required />
+          </label>
+          <label class="create-field">
+            <span>Unidade de medida</span>
+            <select id="createProjUnits">
+              <option value="m" selected>Metros (m)</option>
+              <option value="cm">Centímetros (cm)</option>
+            </select>
+          </label>
+          <label class="create-field" id="createStreetField">
+            <span>Orientação da rua</span>
+            <select id="createStreetOrient">
+              <option value="south" selected>Sul (frente inferior)</option>
+              <option value="north">Norte (frente superior)</option>
+              <option value="east">Leste (frente direita)</option>
+              <option value="west">Oeste (frente esquerda)</option>
+            </select>
+          </label>
+        </div>
+
+        <label id="createUseSiteToggle" class="layer-toggle hidden" style="margin-top: 8px;">
+          <input id="createUseSiteCheckbox" type="checkbox" />
+          <span>Definir terreno inicial agora (opcional)</span>
+        </label>
+
+        <div id="createLotFields" class="create-form-grid" style="margin-top: 8px;">
+          <label class="create-field">
+            <span>Largura do terreno (m)</span>
+            <input id="createLotWidth" type="number" step="0.1" min="1" max="500" placeholder="Ex: 10.0" />
+          </label>
+          <label class="create-field">
+            <span>Comprimento do terreno (m)</span>
+            <input id="createLotLength" type="number" step="0.1" min="1" max="500" placeholder="Ex: 30.0" />
+          </label>
+          <label class="create-field">
+            <span>Posição inicial X (m)</span>
+            <input id="createPlaceX" type="number" step="0.05" value="0" />
+          </label>
+          <label class="create-field">
+            <span>Posição inicial Y (m)</span>
+            <input id="createPlaceY" type="number" step="0.05" value="0" />
+          </label>
+          <label class="create-field">
+            <span>Rotação inicial (°)</span>
+            <input id="createPlaceRot" type="number" step="1" min="-180" max="180" value="0" />
+          </label>
+        </div>
+
+        <div id="createProjError" class="create-error hidden" role="alert"></div>
+
+        <div class="create-footer">
+          <button id="btnCancelCreateProj" type="button" class="tool-btn">Cancelar</button>
+          <button id="btnConfirmCreateProj" type="submit" class="tool-btn active">Criar Projeto</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Modal Dossiê Completo para Cotação / PDF -->
   <div id="dossierModal" class="dossier-modal hidden" role="dialog" aria-modal="true" aria-label="Dossiê para Cotação e PDF">
     <div class="dossier-toolbar">
@@ -544,18 +791,40 @@
     <div id="dossierContent" class="dossier-sheet"></div>
   </div>
 
+  <div id="garcadToast" class="garcad-toast hidden" role="status" aria-live="polite"></div>
+
+  <div id="garcadDialogModal" class="garcad-dialog-modal hidden" role="dialog" aria-modal="true" aria-labelledby="garcadDialogTitle">
+    <div class="garcad-dialog-card">
+      <h3 id="garcadDialogTitle">Confirmar ação</h3>
+      <p id="garcadDialogMsg"></p>
+      <input id="garcadDialogInput" type="text" class="hidden" maxlength="80" />
+      <div class="garcad-dialog-actions">
+        <button id="garcadDialogCancel" type="button" class="tool-btn">Cancelar</button>
+        <button id="garcadDialogOk" type="button" class="tool-btn active">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
   <script src="data.js?v=24"></script>
   <script src="budget.js?v=24"></script>
-  <script src="arch-model.js?v=1"></script>
+  <script src="arch-model.js?v=4"></script>
+  <script src="construction/component-registry.js?v=3"></script>
+  <script src="construction/assembly-engine.js?v=3"></script>
+  <script src="engineering/quantity-engine.js?v=3"></script>
+  <script src="engineering/cost-engine.js?v=3"></script>
+  <script src="construction/material-intelligence.js?v=1"></script>
+  <script src="template-registry.js?v=1"></script>
+  <script src="pbr-material-registry.js?v=1"></script>
   <script src="selection-manager.js?v=1"></script>
   <script src="snap-engine.js?v=1"></script>
-  <script src="command-manager.js?v=1"></script>
-  <script src="project-security.js?v=1"></script>
-  <script src="project-storage.js?v=1"></script>
-  <script src="renderer2d.js?v=24"></script>
+  <script src="command-manager.js?v=2"></script>
+  <script src="project-security.js?v=2"></script>
+  <script src="project-storage.js?v=2"></script>
+  <script src="renderer2d.js?v=26"></script>
   <script src="lot2d.js?v=23"></script>
-  <script src="section.js?v=23"></script>
-  <script src="compras.js?v=24"></script>
-  <script type="module" src="app.js?v=24"></script>
+  <script src="section.js?v=26"></script>
+  <script src="compras.js?v=26"></script>
+  <script src="ai/construction-tools.js?v=1"></script>
+  <script type="module" src="app.js?v=27"></script>
 </body>
 </html>
