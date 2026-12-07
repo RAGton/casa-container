@@ -48,6 +48,8 @@
       this.measurePts = [];
       this.measureHover = null;
       this.measureSnap = null;
+      this.cadHoverSnap = null;
+      this.cadHoverTarget = null;
 
       this.dragState = null;
       this._lastDragMoved = false;
@@ -1046,6 +1048,15 @@
             this.cadDraft.hover = snapRes.point;
             this.cadDraft.rawHover = pt;
             this.cadDraft.snap = snapRes.indicator;
+            if ((this.cadDraft.tool === 'trim' || this.cadDraft.tool === 'extend') && this.cadDraft.boundaryWallId && lvl) {
+              const hitT = this._findNearestWallInLevel(pt, lvl, 0.50);
+              this.cadHoverTarget = hitT && hitT.wall.id !== this.cadDraft.boundaryWallId
+                ? { kind: this.cadDraft.tool, wall: hitT.wall, point: pt }
+                : null;
+            } else {
+              this.cadHoverTarget = null;
+            }
+            this.cadHoverSnap = snapRes.indicator || null;
             this.render();
             return;
           }
@@ -1053,9 +1064,43 @@
           if (this.activeTool === 'split' && lvl) {
             const hit = this._findNearestWallInLevel(pt, lvl, 0.45);
             this.cadHoverSplit = hit || null;
+            this.cadHoverSnap = null;
+            this.cadHoverTarget = null;
             this.render();
             return;
           } else if (this.cadHoverSplit) {
+            this.cadHoverSplit = null;
+          }
+
+          const interactiveTools = ['wall', 'room', 'move', 'door', 'window', 'trim', 'extend'];
+          if (interactiveTools.includes(this.activeTool) && lvl) {
+            let nextTarget = null;
+            if (this.activeTool === 'wall') {
+              const draftProps = this._getWallDraftProps();
+              if (draftProps.wallCreateMode === 'parallel_offset') {
+                const hitW = this._findNearestWallInLevel(pt, lvl, 0.65);
+                if (hitW) nextTarget = { kind: 'parallel_source', wall: hitW.wall };
+              } else if (draftProps.wallCreateMode === 'continue_wall') {
+                let bestD = 0.65, bestPt = null, bestW = null;
+                for (const w of lvl.entities.walls || []) {
+                  for (const ep of [w.start, w.end]) {
+                    const d = Math.hypot(pt.x - ep.x, pt.y - ep.y);
+                    if (d < bestD) { bestD = d; bestPt = ep; bestW = w; }
+                  }
+                }
+                if (bestPt) nextTarget = { kind: 'continue_anchor', point: bestPt, wall: bestW };
+              }
+            } else if (this.activeTool === 'trim' || this.activeTool === 'extend') {
+              const hitB = this._findNearestWallInLevel(pt, lvl, 0.50);
+              if (hitB) nextTarget = { kind: 'boundary_pick', wall: hitB.wall, point: pt };
+            }
+            this.cadHoverSnap = snapRes.indicator || null;
+            this.cadHoverTarget = nextTarget;
+            this.render();
+            return;
+          } else if (this.cadHoverSnap || this.cadHoverTarget || this.cadHoverSplit) {
+            this.cadHoverSnap = null;
+            this.cadHoverTarget = null;
             this.cadHoverSplit = null;
             this.render();
           }
@@ -1160,6 +1205,15 @@
           }
         }
       });
+
+      this.svg.addEventListener('pointerleave', () => {
+        if (!this.dragState && !this.cadDraft && (this.cadHoverSnap || this.cadHoverTarget || this.cadHoverSplit)) {
+          this.cadHoverSnap = null;
+          this.cadHoverTarget = null;
+          this.cadHoverSplit = null;
+          this.render();
+        }
+      });
     }
 
     setState(state) {
@@ -1171,6 +1225,8 @@
       if (this.activeTool !== (state.activeTool || 'select')) {
         this.cadDraft = null;
         this.cadHoverSplit = null;
+        this.cadHoverSnap = null;
+        this.cadHoverTarget = null;
       }
       if (this.wallCreateMode !== (state.wallCreateMode || 'two_points') && this.cadDraft && this.cadDraft.tool === 'wall') {
         this.cadDraft.mode = state.wallCreateMode || 'two_points';
@@ -2996,27 +3052,29 @@
           : isGlassMat
             ? '#7dd3fc'
             : sys === 'container'
-              ? (this.nightMode ? '#64748b' : '#334155')
+              ? (this.nightMode ? '#3b82f6' : '#1e3a5f')
               : sys === 'steel_frame'
-                ? (this.nightMode ? '#94a3b8' : '#475569')
+                ? (this.nightMode ? '#64748b' : '#334155')
                 : sys === 'drywall'
-                  ? (this.nightMode ? '#475569' : '#334155')
+                  ? (this.nightMode ? '#475569' : '#64748b')
                   : sys === 'concreto'
-                    ? (this.nightMode ? '#64748b' : '#475569')
+                    ? (this.nightMode ? '#71717a' : '#52525b')
                     : sys === 'madeira'
                       ? '#92400e'
                       : sys === 'personalizado'
                         ? (this.nightMode ? '#a855f7' : '#6b21a8')
-                        : (this.nightMode ? '#cbd5e1' : '#1e293b');
+                        : (this.nightMode ? '#b45309' : '#573023');
         const strokeBorder = isSel(w.id) ? '#0284c7' : (this.nightMode ? '#0f172a' : '#0f172a');
+        const cStart = (wp && wp.centerStart) ? wp.centerStart : w.start;
+        const cEnd = (wp && wp.centerEnd) ? wp.centerEnd : w.end;
 
         let wEl;
         if (wp && wp.polygon && wp.polygon.length >= 4) {
           const ptsAttr = wp.polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' ');
           wEl = el('polygon', {
             points: ptsAttr,
-            fill: isGlassMat ? 'rgba(125, 211, 252, 0.55)' : wallColor,
-            stroke: strokeBorder,
+            fill: isGlassMat ? 'rgba(56, 189, 248, 0.45)' : wallColor,
+            stroke: isGlassMat && !isSel(w.id) ? '#0284c7' : strokeBorder,
             'stroke-width': isSel(w.id) ? 1.8 : 0.9,
             'stroke-linejoin': 'miter',
             'data-wall-id': w.id,
@@ -3047,33 +3105,44 @@
           }, gWalls);
         }
 
-        // Detalhe construtivo interno por sistema
+        // Detalhe construtivo interno por sistema (alinhado ao centro real da parede)
         if (w.assemblyId !== 'wall-drywall-standard' && sys === 'container') {
           el('line', {
-            x1: w.start.x * U,
-            y1: w.start.y * U,
-            x2: w.end.x * U,
-            y2: w.end.y * U,
-            stroke: this.nightMode ? '#1e293b' : '#cbd5e1',
-            'stroke-width': Math.max(1.5, ((w.thickness || 0.10) * U) * 0.38),
+            x1: cStart.x * U,
+            y1: cStart.y * U,
+            x2: cEnd.x * U,
+            y2: cEnd.y * U,
+            stroke: this.nightMode ? '#93c5fd' : '#bae6fd',
+            'stroke-width': Math.max(1.5, ((w.thickness || 0.10) * U) * 0.36),
             'stroke-dasharray': '6 3',
             'pointer-events': 'none',
           }, gWalls);
         } else if (w.assemblyId !== 'wall-drywall-standard' && sys === 'steel_frame') {
           el('line', {
-            x1: w.start.x * U,
-            y1: w.start.y * U,
-            x2: w.end.x * U,
-            y2: w.end.y * U,
+            x1: cStart.x * U,
+            y1: cStart.y * U,
+            x2: cEnd.x * U,
+            y2: cEnd.y * U,
             stroke: '#cbd5e1',
             'stroke-width': Math.max(1.2, ((w.thickness || 0.10) * U) * 0.28),
+            'pointer-events': 'none',
+          }, gWalls);
+        } else if (w.assemblyId !== 'wall-drywall-standard' && sys === 'concreto') {
+          el('line', {
+            x1: cStart.x * U,
+            y1: cStart.y * U,
+            x2: cEnd.x * U,
+            y2: cEnd.y * U,
+            stroke: '#d4d4d8',
+            'stroke-width': 1.0,
+            'stroke-dasharray': '2 3',
             'pointer-events': 'none',
           }, gWalls);
         }
 
         if (w.assemblyId === 'wall-drywall-standard') {
-          const dx = w.end.x - w.start.x;
-          const dy = w.end.y - w.start.y;
+          const dx = cEnd.x - cStart.x;
+          const dy = cEnd.y - cStart.y;
           const lenM = Math.hypot(dx, dy);
           if (lenM > 0.05) {
             const ap = w.assemblyParams || {};
@@ -3085,7 +3154,7 @@
             const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
             const lenPx = lenM * U;
             const gDw = el('g', {
-              transform: `translate(${w.start.x * U}, ${w.start.y * U}) rotate(${angleDeg})`,
+              transform: `translate(${cStart.x * U}, ${cStart.y * U}) rotate(${angleDeg})`,
               'pointer-events': 'none',
               'data-drywall-detail': w.id,
             }, gWalls);
@@ -3379,16 +3448,20 @@
         }
 
         if (lod.showInternalWallDims) {
-          for (const w of walls) {
-            const len = Math.hypot(w.end.x - w.start.x, w.end.y - w.start.y);
+          for (let wi = 0; wi < walls.length; wi++) {
+            const w = walls[wi];
+            const wp = wallPolys ? wallPolys[wi] : null;
+            const cs = (wp && wp.centerStart) ? wp.centerStart : w.start;
+            const ce = (wp && wp.centerEnd) ? wp.centerEnd : w.end;
+            const len = Math.hypot(ce.x - cs.x, ce.y - cs.y);
             if (len < 0.8) continue;
             const halfThick = Math.max(4, (w.thickness || 0.15) * U) / 2;
             this._drawOrientedWallDim(
               gDims,
-              w.start.x * U,
-              w.start.y * U,
-              w.end.x * U,
-              w.end.y * U,
+              cs.x * U,
+              cs.y * U,
+              ce.x * U,
+              ce.y * U,
               this.formatCadLength(len),
               { offset: halfThick + 11, fontSize: lod.dimFontPx, parentRotDeg: plRot }
             );
@@ -3396,18 +3469,36 @@
         }
       }
 
-      // 8. Preview de desenho CAD, split, trim/extend, move + indicador de Snap
-      if (this.cadDraft || this.cadHoverSplit) {
+      // 8. Preview de desenho CAD, split, trim/extend, move + glifos de Snap
+      if (this.cadDraft || this.cadHoverSplit || this.cadHoverSnap || this.cadHoverTarget) {
         const gDraft = el('g', { id: 'archCadDraft', 'pointer-events': 'none' }, gB);
         const WG = this._getWallGeometryApi();
         const draftProps = this._getWallDraftProps();
+
+        if (!this.cadDraft && this.cadHoverTarget && WG) {
+          const ht = this.cadHoverTarget;
+          if ((ht.kind === 'parallel_source' || ht.kind === 'boundary_pick') && ht.wall) {
+            const hPolys = WG.computeWallPolygons([ht.wall]);
+            if (hPolys[0] && hPolys[0].polygon) {
+              el('polygon', {
+                points: hPolys[0].polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' '),
+                fill: 'rgba(245, 158, 11, 0.22)', stroke: '#f59e0b', 'stroke-width': 2, 'stroke-dasharray': '4 3',
+              }, gDraft);
+            }
+          } else if (ht.kind === 'continue_anchor' && ht.point) {
+            el('circle', {
+              cx: ht.point.x * U, cy: ht.point.y * U, r: 7,
+              fill: 'rgba(6, 182, 212, 0.25)', stroke: '#06b6d4', 'stroke-width': 2,
+            }, gDraft);
+          }
+        }
 
         if (this.cadHoverSplit && this.cadHoverSplit.wall) {
           const hw = this.cadHoverSplit.wall;
           const basis = WG ? WG.computeWallBasis(hw) : null;
           const sp = this.cadHoverSplit.point;
           const totalLen = basis ? basis.len : Math.hypot(hw.end.x - hw.start.x, hw.end.y - hw.start.y);
-          const distA = this.cadHoverSplit.dist || 0;
+          const distA = Number.isFinite(this.cadHoverSplit.pos) ? this.cadHoverSplit.pos : (this.cadHoverSplit.dist || 0);
           const distB = Math.max(0, totalLen - distA);
           if (basis) {
             const halfT = basis.thickness / 2 + 0.08;
@@ -3422,7 +3513,7 @@
             fill: '#ef4444', stroke: '#ffffff', 'stroke-width': 1.5,
           }, gDraft);
           const lblSplit = el('text', {
-            x: sp.x * U, y: sp.y * U - 12,
+            x: sp.x * U, y: sp.y * U + 22,
             'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 700,
             fill: '#dc2626', stroke: this.nightMode ? '#0b111a' : '#ffffff', 'stroke-width': 2.8, 'paint-order': 'stroke',
           }, gDraft);
@@ -3555,7 +3646,7 @@
             }, gDraft);
             el('circle', { cx: s.x * U, cy: s.y * U, r: 4, fill: '#10b981', stroke: '#fff', 'stroke-width': 1.2 }, gDraft);
             el('circle', { cx: h.x * U, cy: h.y * U, r: 4, fill: '#10b981', stroke: '#fff', 'stroke-width': 1.2 }, gDraft);
-            const selIds = this.state.selection ? this.state.selection.getSelectedIds() : [];
+            const selIds = this.selectionManager ? this.selectionManager.getSelected().map((sel) => sel.entityId) : [];
             for (const sw of walls) {
               if (!selIds.includes(sw.id)) continue;
               const gw = { ...sw, start: { x: sw.start.x + dx, y: sw.start.y + dy }, end: { x: sw.end.x + dx, y: sw.end.y + dy } };
@@ -3583,14 +3674,41 @@
                   fill: 'rgba(245, 158, 11, 0.35)', stroke: '#f59e0b', 'stroke-width': 2.2,
                 }, gDraft);
               }
+              if (this.cadHoverTarget && this.cadHoverTarget.wall) {
+                const tw = this.cadHoverTarget.wall;
+                try {
+                  const resTe = WG.computeTrimExtendGeometry(
+                    tw,
+                    bw,
+                    this.cadHoverTarget.point || h,
+                    this.cadDraft.tool,
+                    lvl.entities.openings || []
+                  );
+                  if (resTe) {
+                    const nextWall = Object.assign({}, tw, { start: resTe.start, end: resTe.end });
+                    const nPolys = WG.computeWallPolygons([nextWall]);
+                    if (nPolys[0] && nPolys[0].polygon) {
+                      el('polygon', {
+                        points: nPolys[0].polygon.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' '),
+                        fill: this.cadDraft.tool === 'trim' ? 'rgba(239, 68, 68, 0.28)' : 'rgba(6, 182, 212, 0.30)',
+                        stroke: this.cadDraft.tool === 'trim' ? '#ef4444' : '#06b6d4',
+                        'stroke-width': 2,
+                        'stroke-dasharray': '5 3',
+                      }, gDraft);
+                    }
+                  }
+                } catch (_) {
+                  /* hover em parede sem interseção válida ignora preview */
+                }
+              }
             }
           }
           if (this.cadDraft.snap) {
-            el('circle', {
-              cx: this.cadDraft.snap.x * U, cy: this.cadDraft.snap.y * U, r: 5,
-              fill: '#f59e0b', stroke: '#fff', 'stroke-width': 1.5,
-            }, gDraft);
+            this._drawSnapGlyph(gDraft, this.cadDraft.snap, plRot);
           }
+        }
+        if (!this.cadDraft && this.cadHoverSnap) {
+          this._drawSnapGlyph(gDraft, this.cadHoverSnap, plRot);
         }
       }
 
@@ -3602,10 +3720,56 @@
       }
     }
 
+    _drawSnapGlyph(gParent, snap, parentRotDeg) {
+      if (!snap || !Number.isFinite(snap.x) || !Number.isFinite(snap.y)) return;
+      const sx = snap.x * U;
+      const sy = snap.y * U;
+      const t = snap.type || 'grid';
+      if (t === 'endpoint') {
+        el('rect', {
+          x: sx - 4.5, y: sy - 4.5, width: 9, height: 9,
+          fill: 'rgba(245, 158, 11, 0.25)', stroke: '#f59e0b', 'stroke-width': 2,
+        }, gParent);
+      } else if (t === 'midpoint') {
+        el('polygon', {
+          points: `${sx},${sy - 5.5} ${sx + 5},${sy + 4} ${sx - 5},${sy + 4}`,
+          fill: 'rgba(16, 185, 129, 0.25)', stroke: '#10b981', 'stroke-width': 2,
+        }, gParent);
+      } else if (t === 'intersection') {
+        el('line', { x1: sx - 5, y1: sy - 5, x2: sx + 5, y2: sy + 5, stroke: '#ec4899', 'stroke-width': 2.2 }, gParent);
+        el('line', { x1: sx - 5, y1: sy + 5, x2: sx + 5, y2: sy - 5, stroke: '#ec4899', 'stroke-width': 2.2 }, gParent);
+      } else if (t === 'alignment' || t === 'ortho') {
+        el('polygon', {
+          points: `${sx},${sy - 5.5} ${sx + 5.5},${sy} ${sx},${sy + 5.5} ${sx - 5.5},${sy}`,
+          fill: 'rgba(6, 182, 212, 0.22)', stroke: '#06b6d4', 'stroke-width': 1.8,
+        }, gParent);
+      } else {
+        el('circle', {
+          cx: sx, cy: sy, r: 3.5,
+          fill: '#f59e0b', stroke: '#ffffff', 'stroke-width': 1.2,
+        }, gParent);
+      }
+      if (t !== 'grid' && snap.label) {
+        const upright = parentRotDeg ? -parentRotDeg : 0;
+        const lbl = el('text', {
+          x: sx + 10, y: sy + 16,
+          'font-size': 10, 'font-weight': 700,
+          fill: t === 'midpoint' ? '#059669' : t === 'intersection' ? '#db2777' : (t === 'alignment' || t === 'ortho') ? '#0891b2' : '#d97706',
+          stroke: this.nightMode ? '#0b111a' : '#ffffff',
+          'stroke-width': 2.6,
+          'paint-order': 'stroke',
+          transform: upright ? `rotate(${upright} ${sx + 10} ${sy + 16})` : '',
+        }, gParent);
+        lbl.textContent = snap.label;
+      }
+    }
+
     cancelDraft() {
-      if (this.cadDraft || this.cadHoverSplit) {
+      if (this.cadDraft || this.cadHoverSplit || this.cadHoverSnap || this.cadHoverTarget) {
         this.cadDraft = null;
         this.cadHoverSplit = null;
+        this.cadHoverSnap = null;
+        this.cadHoverTarget = null;
         this.render();
       }
     }

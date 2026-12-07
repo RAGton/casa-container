@@ -3001,7 +3001,9 @@ body.full-width-view .section-view {
   flex-wrap: wrap;
 }
 
-.insp-comp-price {
+.insp-comp-price,
+#inspWallLaborRate,
+#inspWallRotAngle {
   width: 72px;
   padding: 2px 5px;
   font-size: 11px;
@@ -3009,6 +3011,142 @@ body.full-width-view .section-view {
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.insp-wall-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.insp-wall-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.insp-wall-id-chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.insp-wall-sub {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin-bottom: 7px;
+  line-height: 1.35;
+}
+
+.insp-actions-bar {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.insp-actions-bar .mini-btn {
+  flex: 1 1 auto;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.insp-sections-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.insp-section {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+}
+
+.insp-section > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-main);
+  background: var(--bg-elevated);
+  user-select: none;
+}
+
+.insp-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.insp-sec-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.insp-sec-title::before {
+  content: '▸';
+  font-size: 10px;
+  color: var(--text-muted);
+  transition: transform 0.14s ease;
+}
+
+.insp-section[open] > summary .insp-sec-title::before {
+  transform: rotate(90deg);
+  color: #38bdf8;
+}
+
+.insp-sec-meta {
+  font-family: var(--font-mono);
+  font-size: 10.2px;
+  font-weight: 500;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 56%;
+  text-align: right;
+}
+
+.insp-section-body {
+  padding: 8px 9px 9px;
+  border-top: 1px solid var(--border);
+}
+
+.insp-section-body .inspector-edit-grid {
+  margin-top: 0;
+}
+
+.insp-layers-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 7px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.insp-layer-pill {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--bg-app);
+  border: 1px solid var(--border);
 }
 
 .cmp-req-meta {

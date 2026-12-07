@@ -929,6 +929,7 @@ import { Renderer3D } from './renderer3d.js?v=30';
   }
 
   let openInspectorComps = new Set();
+  let openWallInspectorSections = new Set(['geometria', 'sistema']);
 
   function renderInspector() {
     if (state.projectMode === 'free_cad') {
@@ -1027,161 +1028,252 @@ import { Renderer3D } from './renderer3d.js?v=30';
           const selWallCount = selectionManager
             ? selectionManager.getSelected().filter((s) => s.entityType === 'wall').length
             : 1;
+          const sysLabel = (sysOptions.find(([val]) => val === sys) || [sys, sys])[1];
+          const alignLabels = { center: 'Centro', interior: 'Face Int.', exterior: 'Face Ext.' };
+          const matLabel = allMats.find((m) => m.id === (w.materialId || ''))?.name || 'Padrão';
+          const isSteelFrame = Boolean(sys === 'steel_frame' || (resolvedAssembly && resolvedAssembly.assemblyId === 'wall-steel-frame'));
+          const supportsXray3D = isDrywall || isSteelFrame;
+          const secOpen = (secKey, forceOpen = false) => (openWallInspectorSections.has(secKey) || forceOpen ? 'open' : '');
+          const shortId = String(w.id || '').length > 16 ? `${String(w.id).slice(0, 14)}…` : String(w.id || '');
+          const layerSummaryHtml = !isDrywall && resolvedAssembly && Array.isArray(resolvedAssembly.layers) && resolvedAssembly.layers.length > 0
+            ? `<div class="insp-layers-preview">${resolvedAssembly.layers.map((ly) => {
+                const comp = componentRegistry ? componentRegistry.get(ly.componentId) : null;
+                return `<div class="insp-layer-pill"><span>${esc(ly.role)}</span><strong>${esc(comp ? comp.name : ly.componentId)}</strong></div>`;
+              }).join('')}</div>`
+            : '';
 
           els.roomInspector.innerHTML = `
-            <h3>Parede (${esc(w.id)} · ${esc(sys)})</h3>
-            <div class="insp-spec-status ${isExplicitSpec ? 'explicit' : 'hypothesis'}">
-              ${isExplicitSpec
-                ? '<strong>Especificação explícita:</strong> Composição construtiva vinculada a esta parede.'
-                : `<strong>Hipótese técnica:</strong> Parede original sem composição explícita; simulando padrão de <em>${esc(sys)}</em>.`}
-              <div class="muted" style="margin-top:2px;">Ângulo: ${angleDeg.toFixed(1)}° · Base: (${Number(w.start.x).toFixed(2)}, ${Number(w.start.y).toFixed(2)}) → (${Number(w.end.x).toFixed(2)}, ${Number(w.end.y).toFixed(2)})</div>
-              ${wallOps.length > 0 ? `<div class="muted" style="margin-top:2px;">Vãos hospedados: ${wallOps.map((o) => `${esc(o.label || o.type)} (${Number(o.width).toFixed(2)}×${Number(o.height).toFixed(2)} m)`).join(', ')}</div>` : ''}
+            <div class="insp-wall-head">
+              <h3>Parede · ${esc(sysLabel)}</h3>
+              <span class="insp-wall-id-chip" title="${esc(w.id)}">${esc(shortId)}</span>
             </div>
-            <div class="inspector-edit-grid">
-              <label><span>Comprimento (m)</span><input id="inspWallLen" type="number" step="0.05" min="0.05" value="${len.toFixed(2)}" /></label>
-              <label><span>Espessura (m)</span><input id="inspWallThick" type="number" step="0.01" min="0.05" value="${Number(w.thickness).toFixed(2)}" /></label>
-              <label><span>Altura (m)</span><input id="inspWallHeight" type="number" step="0.1" min="0.5" value="${Number(w.height).toFixed(2)}" /></label>
-              <label><span>Elevação (m)</span><input id="inspWallElev" type="number" step="0.05" min="-2" max="10" value="${elev.toFixed(2)}" /></label>
-              <label style="grid-column:span 2"><span>Alinhamento</span>
-                <select id="inspWallAlign">
-                  <option value="center" ${align === 'center' ? 'selected' : ''}>Centro</option>
-                  <option value="interior" ${align === 'interior' ? 'selected' : ''}>Face Interna</option>
-                  <option value="exterior" ${align === 'exterior' ? 'selected' : ''}>Face Externa</option>
-                </select>
-              </label>
-              <label style="grid-column:span 2"><span>Sistema Construtivo</span>
-                <select id="inspWallSystem">
-                  ${sysOptions.map(([val, lbl]) => `<option value="${val}" ${sys === val ? 'selected' : ''}>${lbl}</option>`).join('')}
-                </select>
-              </label>
-              <label style="grid-column:span 2"><span>Composição Construtiva</span>
-                <select id="inspWallAssembly">${asmOptionsHtml}</select>
-              </label>
-              <label style="grid-column:span 2"><span>Material Principal</span>
-                <select id="inspWallMat">${buildWallMatOpts(w.materialId || '', true)}</select>
-              </label>
-              <label><span>Acab. Interno</span>
-                <select id="inspWallFinishInt">${buildWallMatOpts(w.finishInteriorId || '', true)}</select>
-              </label>
-              <label><span>Acab. Externo</span>
-                <select id="inspWallFinishExt">${buildWallMatOpts(w.finishExteriorId || '', true)}</select>
-              </label>
-              <label style="display:flex;align-items:center;gap:6px;flex-direction:row;grid-column:span 2;padding-top:4px;">
-                <input id="inspWallLoadBearing" type="checkbox" ${structural.loadBearing ? 'checked' : ''} style="width:auto;" />
-                <span>Parede Estrutural / Portante</span>
-              </label>
-              <label style="grid-column:span 2"><span>Isolamento Térmico / Acústico</span>
-                <input id="inspWallInsulation" type="text" maxlength="48" value="${esc(structural.insulationType || '')}" placeholder="Ex: Lã de rocha 50mm" />
-              </label>
+            <div class="insp-wall-sub">
+              <span>${angleDeg.toFixed(1)}° · (${Number(w.start.x).toFixed(2)}, ${Number(w.start.y).toFixed(2)}) → (${Number(w.end.x).toFixed(2)}, ${Number(w.end.y).toFixed(2)})</span>
+              ${wallOps.length > 0 ? `<div style="margin-top:2px;color:#38bdf8;">Vãos: ${wallOps.map((o) => `${esc(o.label || o.type)} (${Number(o.width).toFixed(2)}×${Number(o.height).toFixed(2)} m)`).join(', ')}</div>` : ''}
             </div>
-            <div style="display:flex;gap:6px;align-items:center;margin-top:8px;">
-              <input id="inspWallRotAngle" type="number" step="15" value="90" style="width:68px;padding:3px 6px;font-size:11.5px;" title="Ângulo de rotação em graus" />
-              <button id="btnWallRotate" type="button" class="mini-btn" style="flex:1">Rotacionar (°)</button>
+            <div class="insp-actions-bar">
+              <button id="btnWallOpMove" type="button" class="mini-btn">Mover</button>
+              <button id="btnWallOpSplit" type="button" class="mini-btn">Dividir</button>
+              <button id="btnWallOpTrim" type="button" class="mini-btn">Aparar</button>
+              <button id="btnWallOpExtend" type="button" class="mini-btn">Estender</button>
+              ${selWallCount === 2 ? '<button id="btnWallOpMerge" type="button" class="mini-btn accent">Unir (2)</button>' : ''}
               <button id="btnWallDuplicate" type="button" class="mini-btn">Duplicar</button>
-            </div>
-            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">
-              <button id="btnWallOpMove" type="button" class="mini-btn" style="flex:1">Mover</button>
-              <button id="btnWallOpSplit" type="button" class="mini-btn" style="flex:1">Dividir</button>
-              <button id="btnWallOpTrim" type="button" class="mini-btn" style="flex:1">Aparar</button>
-              <button id="btnWallOpExtend" type="button" class="mini-btn" style="flex:1">Estender</button>
-              ${selWallCount === 2 ? '<button id="btnWallOpMerge" type="button" class="mini-btn accent" style="flex:1">Unir (2)</button>' : ''}
               <button id="btnWallOpDelete" type="button" class="mini-btn" style="color:#f87171;">Excluir</button>
             </div>
-            ${isDrywall ? `
-              <div id="inspAssemblyParams" class="inspector-edit-grid" style="margin-top:8px;">
-                <label><span>Perfil (mm)</span>
-                  <select id="inspDwProfile">
-                    <option value="48" ${ap.studProfileMm === 48 ? 'selected' : ''}>48 mm</option>
-                    <option value="70" ${ap.studProfileMm === 70 ? 'selected' : ''}>70 mm</option>
-                    <option value="90" ${ap.studProfileMm === 90 ? 'selected' : ''}>90 mm</option>
-                  </select>
-                </label>
-                <label><span>Espaçamento</span>
-                  <select id="inspDwSpacing">
-                    <option value="0.4" ${ap.studSpacingM === 0.4 ? 'selected' : ''}>0,40 m</option>
-                    <option value="0.6" ${ap.studSpacingM === 0.6 ? 'selected' : ''}>0,60 m</option>
-                  </select>
-                </label>
-                <label><span>Chapa (mm)</span>
-                  <select id="inspDwBoard">
-                    <option value="12.5" ${ap.boardThicknessMm === 12.5 ? 'selected' : ''}>12,5 mm</option>
-                    <option value="15" ${ap.boardThicknessMm === 15 ? 'selected' : ''}>15,0 mm</option>
-                  </select>
-                </label>
-                <label><span>Tipo Chapa</span>
-                  <select id="inspDwBoardType">
-                    <option value="st" ${ap.boardType !== 'ru' ? 'selected' : ''}>Standard (ST)</option>
-                    <option value="ru" ${ap.boardType === 'ru' ? 'selected' : ''}>Resist. Umidade (RU)</option>
-                  </select>
-                </label>
-                <label><span>Camadas / Face</span>
-                  <select id="inspDwLayers">
-                    <option value="1" ${ap.layersPerSide !== 2 ? 'selected' : ''}>Simples (1+1)</option>
-                    <option value="2" ${ap.layersPerSide === 2 ? 'selected' : ''}>Dupla (2+2)</option>
-                  </select>
-                </label>
-                <label><span>Orientação</span>
-                  <select id="inspDwOrientation">
-                    <option value="vertical" ${ap.boardOrientation !== 'horizontal' ? 'selected' : ''}>Vertical (1,20×2,40)</option>
-                    <option value="horizontal" ${ap.boardOrientation === 'horizontal' ? 'selected' : ''}>Horizontal (2,40×1,20)</option>
-                  </select>
-                </label>
-                <label style="grid-column:span 2"><span>Isolamento</span>
-                  <select id="inspDwInsulation">
-                    <option value="1" ${ap.includeInsulation ? 'selected' : ''}>Lã mineral 50 mm</option>
-                    <option value="0" ${!ap.includeInsulation ? 'selected' : ''}>Sem isolamento</option>
-                  </select>
-                </label>
-              </div>
-              <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
-                <button id="btnToggleWallXray3D" type="button" class="mini-btn ${xrayActive ? 'active accent' : ''}">${xrayActive ? 'Ocultar Raio-X 3D' : 'Ver Componentes 3D (Raio-X)'}</button>
-              </div>
-            ` : ''}
-            ${qtyReport && costReport ? `
-              <div id="inspAssemblySummary" class="inspector-card compact" style="margin-top:8px;font-size:11.5px;">
-                <div><strong>Área líquida:</strong> ${qtyReport.geometry.netAreaM2.toFixed(2)} m² (bruta ${qtyReport.geometry.grossAreaM2.toFixed(2)} m² · vãos ${qtyReport.geometry.openingsAreaM2.toFixed(2)} m²)</div>
-                <div><strong>Peso estimado:</strong> ${qtyReport.totalWeightKg.toFixed(1)} kg (${qtyReport.weightPerM2Kg.toFixed(1)} kg/m²)</div>
-                <div><strong>Custo estimado:</strong> <strong id="inspWallTotalCost">${fmtBRL(costReport.totalEstimatedCost)}</strong> <span class="muted">(Mat: ${fmtBRL(costReport.materialTotal)} + M.O.: ${fmtBRL(costReport.laborTotal)})</span></div>
-                <div style="display:flex;align-items:center;gap:6px;margin-top:5px;">
-                  <span class="muted" style="font-size:10.5px;">M.O. configurável (R$/m²):</span>
-                  <input id="inspWallLaborRate" type="number" step="5" min="0" value="${laborRate.toFixed(2)}" style="width:74px;padding:2px 5px;font-size:11px;" />
+            <div class="insp-sections-stack">
+              <details class="insp-section" data-insp-sec="geometria" ${secOpen('geometria')}>
+                <summary>
+                  <span class="insp-sec-title">Geometria</span>
+                  <span class="insp-sec-meta">${len.toFixed(2)}×${Number(w.height).toFixed(2)} m · ${Math.round(Number(w.thickness) * 100)} cm · ${esc(alignLabels[align] || align)}</span>
+                </summary>
+                <div class="insp-section-body">
+                  <div class="inspector-edit-grid">
+                    <label><span>Comprimento (m)</span><input id="inspWallLen" type="number" step="0.05" min="0.05" value="${len.toFixed(2)}" /></label>
+                    <label><span>Espessura (m)</span><input id="inspWallThick" type="number" step="0.01" min="0.05" value="${Number(w.thickness).toFixed(2)}" /></label>
+                    <label><span>Altura (m)</span><input id="inspWallHeight" type="number" step="0.1" min="0.5" value="${Number(w.height).toFixed(2)}" /></label>
+                    <label><span>Elevação (m)</span><input id="inspWallElev" type="number" step="0.05" min="-2" max="10" value="${elev.toFixed(2)}" /></label>
+                    <label style="grid-column:span 2"><span>Alinhamento (Linha de Referência)</span>
+                      <select id="inspWallAlign">
+                        <option value="center" ${align === 'center' ? 'selected' : ''}>Centro</option>
+                        <option value="interior" ${align === 'interior' ? 'selected' : ''}>Face Interna</option>
+                        <option value="exterior" ${align === 'exterior' ? 'selected' : ''}>Face Externa</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div style="display:flex;gap:6px;align-items:center;margin-top:8px;">
+                    <input id="inspWallRotAngle" type="number" step="15" value="90" style="width:68px;padding:3px 6px;font-size:11.5px;" title="Ângulo de rotação em graus" />
+                    <button id="btnWallRotate" type="button" class="mini-btn" style="flex:1">Rotacionar (°)</button>
+                  </div>
                 </div>
-                <div id="inspComponentList" class="insp-comp-list" style="margin-top:8px;">
-                  <div class="section-title" style="margin:0 0 4px;">Componentes da Composição (${qtyReport.items.length})</div>
-                  ${qtyReport.items.map((it) => {
-                    const cl = costByComp[it.componentId] || {};
-                    const unitP = cl.unitPrice !== null && cl.unitPrice !== undefined ? Number(cl.unitPrice).toFixed(2) : '';
-                    const priceKey = `estrutura_paredes:${it.componentId}`;
-                    const massDesc = it.unitMassSpec && it.unitMassSpec.value !== null
-                      ? `${it.unitMassSpec.value} ${it.unitMassSpec.unitLabel}`
-                      : 'Sem massa unitária';
-                    return `
-                      <details class="insp-comp-item" data-comp-id="${esc(it.componentId)}" ${openInspectorComps.has(it.componentId) ? 'open' : ''}>
-                        <summary>
-                          <span class="insp-comp-role">${esc(it.role)}</span>
-                          <strong>${it.purchaseQuantity}× ${esc(it.commercialUnit)}</strong>
-                          ${originBadge(cl.priceType || 'unknown')}
-                        </summary>
-                        <div class="insp-comp-details">
-                          <div><strong>Componente:</strong> ${esc(it.name)}</div>
-                          <div><strong>Fórmula:</strong> <code>${esc(it.formula || '—')}</code></div>
-                          <div><strong>Bruto:</strong> ${it.grossQuantity} ${esc(it.unit)} · <strong>Perda:</strong> ${(Number(it.wastePct || 0) * 100).toFixed(0)}% · <strong>Final:</strong> ${it.finalQuantity} ${esc(it.unit)}</div>
-                          <div><strong>Peso:</strong> ${it.estimatedWeightKg != null ? `${Number(it.estimatedWeightKg).toFixed(2)} kg` : 'Desconhecido'} (${esc(massDesc)})</div>
-                          <div class="muted">${esc((it.assumptions || []).join(' '))}</div>
-                          <div class="insp-comp-price-row">
-                            <label>R$ / ${esc(it.commercialUnit)}:
-                              <input type="number" step="0.5" min="0" class="insp-comp-price" data-insp-price-key="${esc(priceKey)}" value="${unitP}" placeholder="Informar" />
-                            </label>
-                            <span>Subtotal: <strong>${cl.subtotal != null ? fmtBRL(cl.subtotal) : 'A informar'}</strong></span>
-                          </div>
-                        </div>
-                      </details>
-                    `;
-                  }).join('')}
+              </details>
+
+              <details class="insp-section" data-insp-sec="sistema" ${secOpen('sistema')}>
+                <summary>
+                  <span class="insp-sec-title">Sistema construtivo</span>
+                  <span class="insp-sec-meta">${esc(sysLabel)}</span>
+                </summary>
+                <div class="insp-section-body">
+                  <div class="inspector-edit-grid">
+                    <label style="grid-column:span 2"><span>Sistema Construtivo</span>
+                      <select id="inspWallSystem">
+                        ${sysOptions.map(([val, lbl]) => `<option value="${val}" ${sys === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+                      </select>
+                    </label>
+                  </div>
+                  <div class="insp-spec-status ${isExplicitSpec ? 'explicit' : 'hypothesis'}" style="margin-top:7px;margin-bottom:0;">
+                    ${isExplicitSpec
+                      ? '<strong>Especificação explícita:</strong> Composição construtiva vinculada a esta parede.'
+                      : `<strong>Hipótese técnica:</strong> Parede original sem composição explícita; simulando padrão de <em>${esc(sysLabel)}</em>.`}
+                  </div>
                 </div>
-              </div>
-            ` : ''}
+              </details>
+
+              <details class="insp-section" data-insp-sec="composicao" ${secOpen('composicao', isExplicitSpec && openWallInspectorSections.has('composicao'))}>
+                <summary>
+                  <span class="insp-sec-title">Composição</span>
+                  <span class="insp-sec-meta">${esc(resolvedAssembly ? resolvedAssembly.name : 'Genérica')}</span>
+                </summary>
+                <div class="insp-section-body">
+                  <div class="inspector-edit-grid">
+                    <label style="grid-column:span 2"><span>Composição Construtiva</span>
+                      <select id="inspWallAssembly">${asmOptionsHtml}</select>
+                    </label>
+                  </div>
+                  ${isDrywall ? `
+                    <div id="inspAssemblyParams" class="inspector-edit-grid" style="margin-top:8px;">
+                      <label><span>Perfil (mm)</span>
+                        <select id="inspDwProfile">
+                          <option value="48" ${ap.studProfileMm === 48 ? 'selected' : ''}>48 mm</option>
+                          <option value="70" ${ap.studProfileMm === 70 ? 'selected' : ''}>70 mm</option>
+                          <option value="90" ${ap.studProfileMm === 90 ? 'selected' : ''}>90 mm</option>
+                        </select>
+                      </label>
+                      <label><span>Espaçamento</span>
+                        <select id="inspDwSpacing">
+                          <option value="0.4" ${ap.studSpacingM === 0.4 ? 'selected' : ''}>0,40 m</option>
+                          <option value="0.6" ${ap.studSpacingM === 0.6 ? 'selected' : ''}>0,60 m</option>
+                        </select>
+                      </label>
+                      <label><span>Chapa (mm)</span>
+                        <select id="inspDwBoard">
+                          <option value="12.5" ${ap.boardThicknessMm === 12.5 ? 'selected' : ''}>12,5 mm</option>
+                          <option value="15" ${ap.boardThicknessMm === 15 ? 'selected' : ''}>15,0 mm</option>
+                        </select>
+                      </label>
+                      <label><span>Tipo Chapa</span>
+                        <select id="inspDwBoardType">
+                          <option value="st" ${ap.boardType !== 'ru' ? 'selected' : ''}>Standard (ST)</option>
+                          <option value="ru" ${ap.boardType === 'ru' ? 'selected' : ''}>Resist. Umidade (RU)</option>
+                        </select>
+                      </label>
+                      <label><span>Camadas / Face</span>
+                        <select id="inspDwLayers">
+                          <option value="1" ${ap.layersPerSide !== 2 ? 'selected' : ''}>Simples (1+1)</option>
+                          <option value="2" ${ap.layersPerSide === 2 ? 'selected' : ''}>Dupla (2+2)</option>
+                        </select>
+                      </label>
+                      <label><span>Orientação</span>
+                        <select id="inspDwOrientation">
+                          <option value="vertical" ${ap.boardOrientation !== 'horizontal' ? 'selected' : ''}>Vertical (1,20×2,40)</option>
+                          <option value="horizontal" ${ap.boardOrientation === 'horizontal' ? 'selected' : ''}>Horizontal (2,40×1,20)</option>
+                        </select>
+                      </label>
+                      <label style="grid-column:span 2"><span>Isolamento</span>
+                        <select id="inspDwInsulation">
+                          <option value="1" ${ap.includeInsulation ? 'selected' : ''}>Lã mineral 50 mm</option>
+                          <option value="0" ${!ap.includeInsulation ? 'selected' : ''}>Sem isolamento</option>
+                        </select>
+                      </label>
+                    </div>
+                  ` : layerSummaryHtml}
+                  ${supportsXray3D ? `
+                    <div style="margin-top:7px;display:flex;gap:6px;flex-wrap:wrap;">
+                      <button id="btnToggleWallXray3D" type="button" class="mini-btn ${xrayActive ? 'active accent' : ''}">${xrayActive ? 'Ocultar Raio-X 3D' : 'Ver Componentes 3D (Raio-X)'}</button>
+                    </div>
+                  ` : ''}
+                </div>
+              </details>
+
+              <details class="insp-section" data-insp-sec="materiais" ${secOpen('materiais')}>
+                <summary>
+                  <span class="insp-sec-title">Materiais e acabamentos</span>
+                  <span class="insp-sec-meta">${esc(matLabel)}</span>
+                </summary>
+                <div class="insp-section-body">
+                  <div class="inspector-edit-grid">
+                    <label style="grid-column:span 2"><span>Material Principal</span>
+                      <select id="inspWallMat">${buildWallMatOpts(w.materialId || '', true)}</select>
+                    </label>
+                    <label><span>Acab. Interno</span>
+                      <select id="inspWallFinishInt">${buildWallMatOpts(w.finishInteriorId || '', true)}</select>
+                    </label>
+                    <label><span>Acab. Externo</span>
+                      <select id="inspWallFinishExt">${buildWallMatOpts(w.finishExteriorId || '', true)}</select>
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <details class="insp-section" data-insp-sec="estrutural" ${secOpen('estrutural')}>
+                <summary>
+                  <span class="insp-sec-title">Propriedades estruturais</span>
+                  <span class="insp-sec-meta">${structural.loadBearing ? 'Portante' : 'Vedação'}</span>
+                </summary>
+                <div class="insp-section-body">
+                  <div class="inspector-edit-grid">
+                    <label style="display:flex;align-items:center;gap:6px;flex-direction:row;grid-column:span 2;padding-top:2px;">
+                      <input id="inspWallLoadBearing" type="checkbox" ${structural.loadBearing ? 'checked' : ''} style="width:auto;" />
+                      <span>Parede Estrutural / Portante</span>
+                    </label>
+                    <label style="grid-column:span 2"><span>Isolamento Térmico / Acústico</span>
+                      <input id="inspWallInsulation" type="text" maxlength="48" value="${esc(structural.insulationType || '')}" placeholder="Ex: Lã de rocha 50mm" />
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <details class="insp-section" data-insp-sec="quantitativos" ${secOpen('quantitativos')}>
+                <summary>
+                  <span class="insp-sec-title">Quantitativos</span>
+                  <span class="insp-sec-meta">${qtyReport ? `${qtyReport.geometry.netAreaM2.toFixed(2)} m²${costReport ? ` · ${fmtBRL(costReport.totalEstimatedCost)}` : ''}` : 'Indisponível'}</span>
+                </summary>
+                <div class="insp-section-body">
+                  ${qtyReport && costReport ? `
+                    <div id="inspAssemblySummary" class="inspector-card compact" style="margin-top:0;font-size:11.5px;border:none;padding:0;background:transparent;">
+                      <div><strong>Área líquida:</strong> ${qtyReport.geometry.netAreaM2.toFixed(2)} m² (bruta ${qtyReport.geometry.grossAreaM2.toFixed(2)} m² · vãos ${qtyReport.geometry.openingsAreaM2.toFixed(2)} m²)</div>
+                      <div><strong>Peso estimado:</strong> ${qtyReport.totalWeightKg.toFixed(1)} kg (${qtyReport.weightPerM2Kg.toFixed(1)} kg/m²)</div>
+                      <div><strong>Custo estimado:</strong> <strong id="inspWallTotalCost">${fmtBRL(costReport.totalEstimatedCost)}</strong> <span class="muted">(Mat: ${fmtBRL(costReport.materialTotal)} + M.O.: ${fmtBRL(costReport.laborTotal)})</span></div>
+                      <div style="display:flex;align-items:center;gap:6px;margin-top:5px;">
+                        <span class="muted" style="font-size:10.5px;">M.O. configurável (R$/m²):</span>
+                        <input id="inspWallLaborRate" type="number" step="5" min="0" value="${laborRate.toFixed(2)}" style="width:74px;padding:2px 5px;font-size:11px;" />
+                      </div>
+                      <div id="inspComponentList" class="insp-comp-list" style="margin-top:8px;">
+                        <div class="section-title" style="margin:0 0 4px;">Componentes da Composição (${qtyReport.items.length})</div>
+                        ${qtyReport.items.map((it) => {
+                          const cl = costByComp[it.componentId] || {};
+                          const unitP = cl.unitPrice !== null && cl.unitPrice !== undefined ? Number(cl.unitPrice).toFixed(2) : '';
+                          const priceKey = `estrutura_paredes:${it.componentId}`;
+                          const massDesc = it.unitMassSpec && it.unitMassSpec.value !== null
+                            ? `${it.unitMassSpec.value} ${it.unitMassSpec.unitLabel}`
+                            : 'Sem massa unitária';
+                          return `
+                            <details class="insp-comp-item" data-comp-id="${esc(it.componentId)}" ${openInspectorComps.has(it.componentId) ? 'open' : ''}>
+                              <summary>
+                                <span class="insp-comp-role">${esc(it.role)}</span>
+                                <strong>${it.purchaseQuantity}× ${esc(it.commercialUnit)}</strong>
+                                ${originBadge(cl.priceType || 'unknown')}
+                              </summary>
+                              <div class="insp-comp-details">
+                                <div><strong>Componente:</strong> ${esc(it.name)}</div>
+                                <div><strong>Fórmula:</strong> <code>${esc(it.formula || '—')}</code></div>
+                                <div><strong>Bruto:</strong> ${it.grossQuantity} ${esc(it.unit)} · <strong>Perda:</strong> ${(Number(it.wastePct || 0) * 100).toFixed(0)}% · <strong>Final:</strong> ${it.finalQuantity} ${esc(it.unit)}</div>
+                                <div><strong>Peso:</strong> ${it.estimatedWeightKg != null ? `${Number(it.estimatedWeightKg).toFixed(2)} kg` : 'Desconhecido'} (${esc(massDesc)})</div>
+                                <div class="muted">${esc((it.assumptions || []).join(' '))}</div>
+                                <div class="insp-comp-price-row">
+                                  <label>R$ / ${esc(it.commercialUnit)}:
+                                    <input type="number" step="0.5" min="0" class="insp-comp-price" data-insp-price-key="${esc(priceKey)}" value="${unitP}" placeholder="Informar" />
+                                  </label>
+                                  <span>Subtotal: <strong>${cl.subtotal != null ? fmtBRL(cl.subtotal) : 'A informar'}</strong></span>
+                                </div>
+                              </div>
+                            </details>
+                          `;
+                        }).join('')}
+                      </div>
+                    </div>
+                  ` : '<p class="muted" style="margin:0;font-size:11px;">Selecione um sistema ou composição para detalhar quantitativos.</p>'}
+                </div>
+              </details>
+            </div>
           `;
+          els.roomInspector.querySelectorAll('.insp-section[data-insp-sec]').forEach((det) => {
+            det.addEventListener('toggle', () => {
+              const sec = det.getAttribute('data-insp-sec');
+              if (!sec) return;
+              if (det.open) openWallInspectorSections.add(sec);
+              else openWallInspectorSections.delete(sec);
+            });
+          });
           const applyWallDim = (patch) => {
             try {
               const cmd = CasaCommandManager.createResizeEntityCommand(state.archModel, primary, patch, CasaArchModel);

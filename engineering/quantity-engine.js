@@ -353,7 +353,7 @@
           confidence: 'medium',
         });
       } else if (layer.role === 'concreto_estrutural') {
-        const volPerM2 = Number(layer.volumePerM2) > 0 ? Number(layer.volumePerM2) : (Number(wall.thickness) || 0.14);
+        const volPerM2 = Number(geo.thicknessM) > 0 ? Number(geo.thicknessM) : (Number(layer.volumePerM2) || 0.14);
         const grossM3 = round2(netAreaM2 * volPerM2);
         const finalM3 = round2(grossM3 * (1 + wastePct));
         const pack = comp.commercialPackSize || 1;
@@ -485,7 +485,17 @@
 
     if (!isDrywallAssembly(assembly)) {
       const generic = calculateGenericWallLayers(
-        { lengthM, heightM, grossAreaM2, openingsAreaM2, netAreaM2, doorCount, doorWidthSumM, windowCount },
+        {
+          lengthM,
+          heightM,
+          thicknessM: Number(wall.thickness) > 0 ? Number(wall.thickness) : assembly.computedThicknessM,
+          grossAreaM2,
+          openingsAreaM2,
+          netAreaM2,
+          doorCount,
+          doorWidthSumM,
+          windowCount,
+        },
         assembly,
         componentRegistry
       );
