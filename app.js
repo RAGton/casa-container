@@ -1,7 +1,7 @@
 /**
  * Controlador principal: Planta 2D, Terreno 50x10m, Obra 3D (Three.js PBR + 10 Fases), Engenharia & Gestão Financeira
  */
-import { Renderer3D } from './renderer3d.js?v=30';
+import { Renderer3D } from './renderer3d.js?v=31';
 
 (function () {
   'use strict';
@@ -856,6 +856,7 @@ import { Renderer3D } from './renderer3d.js?v=30';
         name: state.activeProjectName,
         palette: state.palette,
         furniture: state.furniture,
+        footings: state.footings,
       });
     }
     if (!skipSave) savePersisted();
@@ -1510,6 +1511,58 @@ import { Renderer3D } from './renderer3d.js?v=30';
           document.getElementById('inspOpHeight')?.addEventListener('change', (e) => applyOpDim({ height: Number(e.target.value) }));
           document.getElementById('inspOpSill')?.addEventListener('change', (e) => applyOpDim({ sillHeight: Number(e.target.value) }));
           document.getElementById('inspOpPos')?.addEventListener('change', (e) => applyOpDim({ position: Number(e.target.value) }));
+          return;
+        }
+      } else if (primary.entityType === 'foundation') {
+        const f = (lvl.entities.foundations || []).find((x) => x.id === primary.entityId);
+        if (f) {
+          const typeLabel = { sapata: 'Sapata', bloco: 'Bloco de Fundação', baldrame: 'Viga Baldrame', pedestal: 'Pedestal' }[f.type] || f.type;
+          const refOpts = ['foundation_base', 'foundation_top', 'plinth_top', 'NPA', 'NAT', 'TN']
+            .map((r) => `<option value="${r}" ${f.reference === r ? 'selected' : ''}>${r}</option>`).join('');
+          const posHtml = f.position
+            ? `<label><span>Posição X (m)</span><input id="inspFndX" type="number" step="0.05" value="${Number(f.position.x).toFixed(2)}" /></label>
+               <label><span>Posição Y (m)</span><input id="inspFndY" type="number" step="0.05" value="${Number(f.position.y).toFixed(2)}" /></label>`
+            : '';
+          const dims = f.dimensions || {};
+          els.roomInspector.innerHTML = `
+            <div class="insp-title">${esc(typeLabel)} (${esc(f.label || f.id)})</div>
+            <div class="cad-params-grid">
+              <label class="cad-span-2"><span>Nome</span><input id="inspFndLabel" type="text" maxlength="48" value="${esc(f.label || typeLabel)}" /></label>
+              ${posHtml}
+              <label><span>Largura (m)</span><input id="inspFndW" type="number" step="0.05" min="0.05" max="10" value="${Number(dims.w || 0.6).toFixed(2)}" /></label>
+              <label><span>Altura (m)</span><input id="inspFndH" type="number" step="0.05" min="0.05" max="10" value="${Number(dims.h || 0.4).toFixed(2)}" /></label>
+              <label><span>Escavação (m)</span><input id="inspFndExc" type="number" step="0.05" min="0.05" max="6" value="${Number(f.excavationDepth || 0.8).toFixed(2)}" /></label>
+              <label><span>Referência</span><select id="inspFndRef">${refOpts}</select></label>
+              <label><span>fck (MPa)</span><input id="inspFndFck" type="number" step="1" min="10" max="80" value="${Number(f.concreteFck || 25).toFixed(0)}" /></label>
+              <label><span>Armadura (kg)</span><input id="inspFndRebar" type="number" step="1" min="0" max="500" value="${Number(f.rebarKg || 0).toFixed(0)}" /></label>
+            </div>
+            <button id="btnInspDelFnd" type="button" class="mini-btn" style="margin-top:8px;width:100%;border-color:rgba(248,113,113,0.45);color:#fecaca;">Excluir Fundação</button>
+          `;
+          const applyFnd = (patch) => {
+            try {
+              const cmd = CasaCommandManager.createUpdateEntityCommand(state.archModel, primary, patch);
+              commandManager.execute(cmd);
+              recompute(true);
+            } catch (err) {
+              showToast(err && err.message ? err.message : 'Erro ao atualizar fundação.', 'error');
+              renderInspector();
+            }
+          };
+          document.getElementById('inspFndLabel')?.addEventListener('change', (e) => applyFnd({ label: (e.target.value || '').trim() || typeLabel }));
+          document.getElementById('inspFndX')?.addEventListener('change', (e) => applyFnd({ position: { x: Number(e.target.value) || 0, y: Number(f.position.y) || 0 } }));
+          document.getElementById('inspFndY')?.addEventListener('change', (e) => applyFnd({ position: { x: Number(f.position.x) || 0, y: Number(e.target.value) || 0 } }));
+          document.getElementById('inspFndW')?.addEventListener('change', (e) => applyFnd({ dimensions: Object.assign({}, dims, { w: Math.max(0.05, Number(e.target.value) || dims.w) }) }));
+          document.getElementById('inspFndH')?.addEventListener('change', (e) => applyFnd({ dimensions: Object.assign({}, dims, { h: Math.max(0.05, Number(e.target.value) || dims.h) }) }));
+          document.getElementById('inspFndExc')?.addEventListener('change', (e) => applyFnd({ excavationDepth: Math.max(0.05, Number(e.target.value) || 0.8) }));
+          document.getElementById('inspFndRef')?.addEventListener('change', (e) => applyFnd({ reference: e.target.value }));
+          document.getElementById('inspFndFck')?.addEventListener('change', (e) => applyFnd({ concreteFck: Math.max(10, Number(e.target.value) || 25) }));
+          document.getElementById('inspFndRebar')?.addEventListener('change', (e) => applyFnd({ rebarKg: Math.max(0, Number(e.target.value) || 0) }));
+          document.getElementById('btnInspDelFnd')?.addEventListener('click', () => {
+            const cmd = CasaCommandManager.createRemoveFoundationCommand(state.archModel, lvl.id, f.id, CasaArchModel);
+            commandManager.execute(cmd);
+            selectionManager.clear();
+            recompute(true);
+          });
           return;
         }
       } else if (primary.entityType === 'furniture') {
@@ -2948,6 +3001,39 @@ import { Renderer3D } from './renderer3d.js?v=30';
       });
     }
 
+    const btnGenFoundations = document.getElementById('btnGenFoundations');
+    if (btnGenFoundations) {
+      btnGenFoundations.addEventListener('click', () => {
+        if (!state.archModel || state.projectMode !== 'free_cad') {
+          showToast('Geração de fundações disponível apenas no Modo CAD Genérico.', 'warn');
+          return;
+        }
+        const lvl = state.archModel.levels && state.archModel.levels[0];
+        if (!lvl) return;
+        const walls = lvl.entities.walls || [];
+        if (walls.length === 0) {
+          showToast('Desenhe ao menos uma parede para gerar fundações.', 'warn');
+          return;
+        }
+        try {
+          const FG = typeof CasaFoundationGeometry !== 'undefined' ? CasaFoundationGeometry : null;
+          const inputs = FG && typeof FG.generateFoundationsFromWalls === 'function'
+            ? FG.generateFoundationsFromWalls(lvl, { maxSpan: 3 })
+            : [];
+          if (inputs.length === 0) {
+            showToast('Nenhuma fundação gerada.', 'warn');
+            return;
+          }
+          const cmd = CasaCommandManager.createAddFoundationsCommand(state.archModel, lvl.id, inputs, CasaArchModel, FG);
+          commandManager.execute(cmd);
+          recompute(true);
+          showToast(`${inputs.length} fundação(ões) gerada(s) a partir das paredes.`, 'success');
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Erro ao gerar fundações.', 'error');
+        }
+      });
+    }
+
     if (selectionManager) {
       selectionManager.subscribe(() => {
         renderInspector();
@@ -3911,7 +3997,7 @@ import { Renderer3D } from './renderer3d.js?v=30';
 
   // ===== Perfis locais (ownerId), camadas CAD e unidade de medida =====
   function setupGarcadChrome() {
-    const layerMap = { chkCadGrid: 'grid', chkCadDims: 'dims', chkCadFurn: 'furniture', chkCadSite: 'site' };
+    const layerMap = { chkCadGrid: 'grid', chkCadDims: 'dims', chkCadFurn: 'furniture', chkCadSite: 'site', chkCadFoundations: 'foundations' };
     state.cadLayers = state.cadLayers || {};
     Object.keys(layerMap).forEach((id) => {
       const el = document.getElementById(id);

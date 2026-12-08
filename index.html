@@ -549,12 +549,14 @@
           <p class="cad-params-hint muted" data-param-tools="select pan">Clique em um elemento na planta para editar propriedades ou selecione uma ferramenta de desenho na barra lateral.</p>
 
           <button id="btnDetectRooms" class="mini-btn accent" data-param-tools="select room wall" style="width:100%;margin-top:8px">Detectar Cômodos (Paredes)</button>
+          <button id="btnGenFoundations" class="mini-btn" data-param-tools="select wall" style="width:100%;margin-top:6px">Gerar Fundações (Sapatas + Baldrame)</button>
 
           <div class="cad-layers-grid" aria-label="Camadas da Planta 2D">
             <label><input id="chkCadGrid" type="checkbox" checked /> Grade</label>
             <label><input id="chkCadDims" type="checkbox" checked /> Cotas</label>
             <label><input id="chkCadFurn" type="checkbox" checked /> Móveis</label>
             <label><input id="chkCadSite" type="checkbox" checked /> Terreno</label>
+            <label><input id="chkCadFoundations" type="checkbox" checked /> Fundações</label>
           </div>
         </div>
 
@@ -858,9 +860,10 @@
   <script src="data.js?v=24"></script>
   <script src="budget.js?v=24"></script>
   <script src="geometry/vertical-datum.js?v=1"></script>
+  <script src="geometry/foundation-geometry.js?v=1"></script>
   <script src="geometry/wall-geometry.js?v=1"></script>
   <script src="geometry/wall-mesh-builder.js?v=1"></script>
-  <script src="arch-model.js?v=5"></script>
+  <script src="arch-model.js?v=6"></script>
   <script src="construction/component-registry.js?v=4"></script>
   <script src="construction/assembly-engine.js?v=4"></script>
   <script src="engineering/quantity-engine.js?v=4"></script>
@@ -868,14 +871,14 @@
   <script src="construction/material-intelligence.js?v=1"></script>
   <script src="template-registry.js?v=1"></script>
   <script src="pbr-material-registry.js?v=1"></script>
-  <script src="selection-manager.js?v=1"></script>
+  <script src="selection-manager.js?v=2"></script>
   <script src="snap-engine.js?v=3"></script>
-  <script src="command-manager.js?v=3"></script>
-  <script src="project-security.js?v=2"></script>
+  <script src="command-manager.js?v=4"></script>
+  <script src="project-security.js?v=3"></script>
   <script src="project-storage.js?v=3"></script>
   <script src="geometry/viewport-transform.js?v=1"></script>
   <script src="geometry/plan2d-geometry.js?v=2"></script>
-  <script src="renderer2d.js?v=31"></script>
+  <script src="renderer2d.js?v=32"></script>
   <script src="lot2d.js?v=23"></script>
   <script src="section.js?v=26"></script>
   <script src="compras.js?v=26"></script>

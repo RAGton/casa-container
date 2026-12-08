@@ -2845,6 +2845,11 @@ body.full-width-view .section-view {
   color: #fecaca;
 }
 
+.garcad-toast.toast-success {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #bbf7d0;
+}
+
 .garcad-toast.hidden {
   display: none;
 }
