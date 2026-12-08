@@ -96,6 +96,7 @@
         room: lvl.entities.rooms,
         opening: lvl.entities.openings,
         furniture: lvl.entities.furniture,
+        foundation: lvl.entities.foundations,
       };
       const arr = collectionMap[ref.entityType];
       if (!Array.isArray(arr)) return null;
@@ -134,6 +135,18 @@
         } else if (ref.entityType === 'opening') {
           ent.position = round2(Math.max(0.1, ent.position + dx));
           moved++;
+        } else if (ref.entityType === 'foundation') {
+          if (ent.position) {
+            ent.position.x = round2(ent.position.x + dx);
+            ent.position.y = round2(ent.position.y + dy);
+            moved++;
+          } else if (ent.start) {
+            ent.start.x = round2(ent.start.x + dx);
+            ent.start.y = round2(ent.start.y + dy);
+            ent.end.x = round2(ent.end.x + dx);
+            ent.end.y = round2(ent.end.y + dy);
+            moved++;
+          }
         }
       }
       return moved;
@@ -159,7 +172,7 @@
     function updateSelectedProperties(project, patch) {
       if (!project || !patch || typeof patch !== 'object') return 0;
       let updated = 0;
-      const allowedScalar = ['name', 'label', 'thickness', 'height', 'sillHeight', 'width', 'rotation', 'constructionSystemId', 'materialId', 'floorMaterialId'];
+      const allowedScalar = ['name', 'label', 'thickness', 'height', 'sillHeight', 'width', 'rotation', 'constructionSystemId', 'materialId', 'floorMaterialId', 'reference', 'elevation', 'excavationDepth', 'concreteFck', 'rebarKg', 'rebarSpec'];
       for (const ref of selected) {
         const found = findEntity(project, ref);
         if (!found) continue;

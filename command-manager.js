@@ -230,6 +230,7 @@
     const removedRooms = [];
     const removedOpenings = [];
     const removedFurniture = [];
+    const removedFoundations = [];
 
     return {
       type: 'delete_entity',
@@ -239,6 +240,7 @@
         removedRooms.length = 0;
         removedOpenings.length = 0;
         removedFurniture.length = 0;
+        removedFoundations.length = 0;
         const lvl = project.levels[0];
         if (!lvl) return;
 
@@ -246,6 +248,7 @@
         const roomIdsToRemove = new Set(refs.filter((r) => r.entityType === 'room').map((r) => r.entityId));
         const opIdsToRemove = new Set(refs.filter((r) => r.entityType === 'opening').map((r) => r.entityId));
         const furnIdsToRemove = new Set(refs.filter((r) => r.entityType === 'furniture').map((r) => r.entityId));
+        const foundIdsToRemove = new Set(refs.filter((r) => r.entityType === 'foundation').map((r) => r.entityId));
 
         lvl.entities.walls = lvl.entities.walls.filter((w) => {
           if (wallIdsToRemove.has(w.id)) { removedWalls.push(w); return false; }
@@ -266,6 +269,12 @@
           if (furnIdsToRemove.has(f.id)) { removedFurniture.push(f); return false; }
           return true;
         });
+        if (lvl.entities.foundations) {
+          lvl.entities.foundations = lvl.entities.foundations.filter((f) => {
+            if (foundIdsToRemove.has(f.id)) { removedFoundations.push(f); return false; }
+            return true;
+          });
+        }
         if (selectionManager) selectionManager.clear();
       },
       undo() {
@@ -275,6 +284,9 @@
         for (const r of removedRooms) lvl.entities.rooms.push(r);
         for (const o of removedOpenings) lvl.entities.openings.push(o);
         for (const f of removedFurniture) lvl.entities.furniture.push(f);
+        if (lvl.entities.foundations) {
+          for (const f of removedFoundations) lvl.entities.foundations.push(f);
+        }
       },
     };
   }
@@ -286,6 +298,7 @@
       room: lvl.entities.rooms,
       opening: lvl.entities.openings,
       furniture: lvl.entities.furniture,
+      foundation: lvl.entities.foundations,
     };
     const arr = map[ref.entityType];
     if (!arr) throw new Error(`Tipo de entidade inválido: ${ref.entityType}`);
@@ -327,6 +340,17 @@
             entity.position.y = round3(entity.position.y + dy);
           } else if (r.entityType === 'opening') {
             entity.position = Math.round(Math.max(0.1, entity.position + dx) * 100) / 100;
+          } else if (r.entityType === 'foundation') {
+            if (entity.position) {
+              entity.position.x = round3(entity.position.x + dx);
+              entity.position.y = round3(entity.position.y + dy);
+            }
+            if (entity.start) {
+              entity.start.x = round3(entity.start.x + dx);
+              entity.start.y = round3(entity.start.y + dy);
+              entity.end.x = round3(entity.end.x + dx);
+              entity.end.y = round3(entity.end.y + dy);
+            }
           }
         }
       },
@@ -348,6 +372,17 @@
             entity.position.y = round3(entity.position.y - dy);
           } else if (r.entityType === 'opening') {
             entity.position = Math.round(Math.max(0.1, entity.position - dx) * 100) / 100;
+          } else if (r.entityType === 'foundation') {
+            if (entity.position) {
+              entity.position.x = round3(entity.position.x - dx);
+              entity.position.y = round3(entity.position.y - dy);
+            }
+            if (entity.start) {
+              entity.start.x = round3(entity.start.x - dx);
+              entity.start.y = round3(entity.start.y - dy);
+              entity.end.x = round3(entity.end.x - dx);
+              entity.end.y = round3(entity.end.y - dy);
+            }
           }
         }
       },
@@ -406,6 +441,13 @@
         } else if (ref.entityType === 'furniture') {
           if (newDims.w !== undefined) entity.dimensions.w = Math.max(0.1, Number(newDims.w));
           if (newDims.h !== undefined) entity.dimensions.h = Math.max(0.1, Number(newDims.h));
+        } else if (ref.entityType === 'foundation') {
+          if (newDims.w !== undefined) entity.dimensions.w = round3(Math.max(0.05, Number(newDims.w)));
+          if (newDims.l !== undefined) entity.dimensions.l = round3(Math.max(0.05, Number(newDims.l)));
+          if (newDims.h !== undefined) entity.dimensions.h = round3(Math.max(0.05, Number(newDims.h)));
+          if (newDims.excavationDepth !== undefined) {
+            entity.excavationDepth = round3(Math.max(0.05, Number(newDims.excavationDepth)));
+          }
         }
       },
       undo() {
@@ -439,7 +481,7 @@
   }
 
   function createDuplicateEntityCommand(project, selectionManager, offset, CasaArchModelRef) {
-    const Arch = CasaArchModelRef || root.CasaArchModel;
+    const Arch = resolveArchModel(CasaArchModelRef);
     const refs = selectionManager ? selectionManager.getSelected() : [];
     const off = offset || { dx: 0.5, dy: 0.5 };
     const created = [];
@@ -470,6 +512,18 @@
             const f = Arch.createFurniture(copy);
             lvl.entities.furniture.push(f);
             created.push({ lvl, type: 'furniture', item: f });
+          } else if (r.entityType === 'foundation') {
+            if (copy.position) { copy.position.x += off.dx; copy.position.y += off.dy; }
+            if (copy.start) {
+              copy.start.x += off.dx; copy.start.y += off.dy;
+              copy.end.x += off.dx; copy.end.y += off.dy;
+            }
+            copy.label = `${copy.label || 'Fundação'} (Cópia)`;
+            delete copy.id;
+            const f = Arch.createFoundation(copy);
+            if (!lvl.entities.foundations) lvl.entities.foundations = [];
+            lvl.entities.foundations.push(f);
+            created.push({ lvl, type: 'foundation', item: f });
           }
         }
       },
@@ -478,6 +532,9 @@
           if (c.type === 'wall') c.lvl.entities.walls = c.lvl.entities.walls.filter((x) => x.id !== c.item.id);
           if (c.type === 'room') c.lvl.entities.rooms = c.lvl.entities.rooms.filter((x) => x.id !== c.item.id);
           if (c.type === 'furniture') c.lvl.entities.furniture = c.lvl.entities.furniture.filter((x) => x.id !== c.item.id);
+          if (c.type === 'foundation' && c.lvl.entities.foundations) {
+            c.lvl.entities.foundations = c.lvl.entities.foundations.filter((x) => x.id !== c.item.id);
+          }
         }
       },
     };
@@ -767,6 +824,73 @@
     };
   }
 
+  function createAddFoundationCommand(project, levelId, foundationInput, CasaArchModelRef, CasaFoundationGeometryRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    const lvl = resolveLevel(project, levelId);
+    if (!lvl.entities.foundations) lvl.entities.foundations = [];
+    const foundation = Arch.createFoundation(foundationInput, CasaFoundationGeometryRef);
+    return {
+      type: 'create_foundation',
+      description: `Criar fundação (${foundation.label})`,
+      execute() {
+        if (!lvl.entities.foundations.some((f) => f.id === foundation.id)) {
+          lvl.entities.foundations.push(foundation);
+        }
+      },
+      undo() {
+        lvl.entities.foundations = lvl.entities.foundations.filter((f) => f.id !== foundation.id);
+      },
+      foundation,
+    };
+  }
+
+  function createAddFoundationsCommand(project, levelId, foundationInputs, CasaArchModelRef, CasaFoundationGeometryRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    const lvl = resolveLevel(project, levelId);
+    if (!lvl.entities.foundations) lvl.entities.foundations = [];
+    const foundations = (foundationInputs || []).map((input) => Arch.createFoundation(input, CasaFoundationGeometryRef));
+    return {
+      type: 'create_foundations',
+      description: `Criar ${foundations.length} fundação(ões)`,
+      execute() {
+        for (const f of foundations) {
+          if (!lvl.entities.foundations.some((x) => x.id === f.id)) {
+            lvl.entities.foundations.push(f);
+          }
+        }
+      },
+      undo() {
+        const ids = new Set(foundations.map((f) => f.id));
+        lvl.entities.foundations = lvl.entities.foundations.filter((f) => !ids.has(f.id));
+      },
+      foundations,
+    };
+  }
+
+  function createRemoveFoundationCommand(project, levelId, foundationId, CasaArchModelRef) {
+    const Arch = resolveArchModel(CasaArchModelRef);
+    const lvl = resolveLevel(project, levelId);
+    const idx = (lvl.entities.foundations || []).findIndex((f) => f.id === foundationId);
+    if (idx < 0) throw new Error(`Fundação não encontrada: ${foundationId}`);
+    const removed = JSON.parse(JSON.stringify(lvl.entities.foundations[idx]));
+    return {
+      type: 'remove_foundation',
+      description: `Remover fundação (${removed.label})`,
+      execute() {
+        lvl.entities.foundations = lvl.entities.foundations.filter((f) => f.id !== foundationId);
+      },
+      undo() {
+        if (!lvl.entities.foundations.some((f) => f.id === foundationId)) {
+          lvl.entities.foundations.splice(
+            Math.min(idx, lvl.entities.foundations.length), 0,
+            JSON.parse(JSON.stringify(removed))
+          );
+        }
+      },
+      removed,
+    };
+  }
+
   function createAddSiteElementCommand(project, elementInput, CasaArchModelRef) {
     const Arch = resolveArchModel(CasaArchModelRef);
     if (!project.site) {
@@ -905,6 +1029,9 @@
     createUpdateSiteLotCommand,
     createSetPlacementCommand,
     createAddSiteElementCommand,
+    createAddFoundationCommand,
+    createAddFoundationsCommand,
+    createRemoveFoundationCommand,
     createUpdateSiteElementCommand,
     createRemoveSiteElementCommand,
   };
