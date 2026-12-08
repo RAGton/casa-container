@@ -58,6 +58,7 @@
         rooms: Array.isArray(o.rooms) ? o.rooms : [],
         openings: Array.isArray(o.openings) ? o.openings : [],
         furniture: Array.isArray(o.furniture) ? o.furniture : [],
+        foundations: Array.isArray(o.foundations) ? o.foundations : [],
       },
     };
   }
@@ -270,6 +271,101 @@
     return furn;
   }
 
+  // ==================== FUNDAÇÕES (Fase 2 — Motor Paramétrico) ====================
+  function resolveFoundationGeometry(ref) {
+    if (ref) return ref;
+    const g = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (g && g.CasaFoundationGeometry) return g.CasaFoundationGeometry;
+    if (typeof require === 'function') {
+      try { return require('./geometry/foundation-geometry.js'); } catch (_) { return null; }
+    }
+    return null;
+  }
+
+  function createFoundation(input, FoundationGeometryRef) {
+    const FG = resolveFoundationGeometry(FoundationGeometryRef);
+    if (!FG || typeof FG.createFoundation !== 'function') {
+      throw new Error('CasaFoundationGeometry indisponível para criar fundações.');
+    }
+    return FG.createFoundation(input);
+  }
+
+  function addFoundation(project, levelId, foundationInput, FoundationGeometryRef) {
+    const lvl = getLevel(project, levelId);
+    if (!lvl) throw new Error('Pavimento não encontrado.');
+    if (!lvl.entities.foundations) lvl.entities.foundations = [];
+    const f = createFoundation(foundationInput, FoundationGeometryRef);
+    lvl.entities.foundations.push(f);
+    return f;
+  }
+
+  function addFoundations(project, levelId, foundationInputs, FoundationGeometryRef) {
+    const lvl = getLevel(project, levelId);
+    if (!lvl) throw new Error('Pavimento não encontrado.');
+    if (!lvl.entities.foundations) lvl.entities.foundations = [];
+    const created = [];
+    for (const input of (foundationInputs || [])) {
+      created.push(addFoundation(project, lvl.id, input, FoundationGeometryRef));
+    }
+    return created;
+  }
+
+  function removeFoundation(project, levelId, foundationId) {
+    const lvl = getLevel(project, levelId);
+    if (!lvl) return null;
+    const arr = lvl.entities.foundations || [];
+    const idx = arr.findIndex((f) => f.id === foundationId);
+    if (idx < 0) return null;
+    const [removed] = arr.splice(idx, 1);
+    return removed;
+  }
+
+  /**
+   * Gera fundações paramétricas a partir das paredes do nível (sapatas + vigas baldrame).
+   */
+  function generateFoundationsFromWalls(project, levelId, opts, FoundationGeometryRef) {
+    const FG = resolveFoundationGeometry(FoundationGeometryRef);
+    if (!FG || typeof FG.generateFoundationsFromWalls !== 'function') {
+      throw new Error('CasaFoundationGeometry indisponível para gerar fundações.');
+    }
+    const lvl = getLevel(project, levelId);
+    if (!lvl) throw new Error('Pavimento não encontrado.');
+    const inputs = FG.generateFoundationsFromWalls(lvl, opts || {});
+    return addFoundations(project, lvl.id, inputs, FoundationGeometryRef);
+  }
+
+  /**
+   * Converte a lista legada de sapatas da v14 (CasaData.computeFootings) em
+   * entidades de fundação persistentes do ArchModel. Compatibilidade v14.
+   */
+  function foundationsFromLegacyFootings(footings, options, FoundationGeometryRef) {
+    const FG = resolveFoundationGeometry(FoundationGeometryRef);
+    if (!FG || typeof FG.createFoundation !== 'function') {
+      throw new Error('CasaFoundationGeometry indisponível para converter fundações legadas.');
+    }
+    const opts = options || {};
+    const list = (footings && Array.isArray(footings.list)) ? footings.list : [];
+    const out = [];
+    for (const f of list) {
+      const x = Number.isFinite(Number(f.x)) ? Number(f.x) : Number(f.lotX);
+      const y = Number.isFinite(Number(f.y)) ? Number(f.y) : Number(f.lotY);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      out.push(FG.createFoundation({
+        id: `fnd_${f.id}`,
+        type: FG.FOUNDATION_TYPES.SAPATA,
+        label: `Sapata ${f.id}`,
+        position: { x, y },
+        dimensions: { w: Number(f.b) || 0.85, l: Number(f.l) || 0.85, h: Number(f.h) || 0.40 },
+        excavationDepth: Number(f.depth) || 1.20,
+        rebarKg: Number(f.rebarKg) || 0,
+        rebarSpec: String(f.rebarSpec || ''),
+        reference: 'foundation_base',
+        systemId: 'fundacao',
+      }));
+    }
+    return out;
+  }
+
   function getProjectSummary(project) {
     let totalFloorArea = 0;
     let totalPerimeter = 0;
@@ -277,6 +373,7 @@
     let roomsCount = 0;
     let openingsCount = 0;
     let furnitureCount = 0;
+    let foundationsCount = 0;
 
     for (const lvl of project.levels || []) {
       const e = lvl.entities;
@@ -284,6 +381,7 @@
       roomsCount += e.rooms.length;
       openingsCount += e.openings.length;
       furnitureCount += e.furniture.length;
+      foundationsCount += (e.foundations || []).length;
       for (const r of e.rooms) {
         totalFloorArea += Number(r.floorArea) || 0;
         totalPerimeter += Number(r.perimeter) || 0;
@@ -297,6 +395,7 @@
       roomsCount,
       openingsCount,
       furnitureCount,
+      foundationsCount,
     };
   }
 
@@ -315,6 +414,13 @@
       for (const r of lvl.entities.rooms) {
         if (!Array.isArray(r.boundary) || r.boundary.length < 3) {
           errors.push(`Cômodo ${r.id} possui polígono inválido.`);
+        }
+      }
+      for (const f of lvl.entities.foundations || []) {
+        const FG = resolveFoundationGeometry();
+        const check = FG && typeof FG.validateFoundation === 'function' ? FG.validateFoundation(f) : { ok: true };
+        if (!check.ok) {
+          errors.push(`Fundação ${f.id} inválida: ${check.error}`);
         }
       }
     }
@@ -555,6 +661,13 @@
         dimensions: { w: fw, h: fh },
         modelId: kind,
       });
+    }
+
+    // 6. Fundações legadas (sapatas da v14) convertidas em entidades persistentes
+    if (opts.footings) {
+      for (const f of foundationsFromLegacyFootings(opts.footings, opts)) {
+        lvl.entities.foundations.push(f);
+      }
     }
 
     return project;
@@ -985,6 +1098,12 @@
     addRoom,
     createFurniture,
     addFurniture,
+    createFoundation,
+    addFoundation,
+    addFoundations,
+    removeFoundation,
+    generateFoundationsFromWalls,
+    foundationsFromLegacyFootings,
     createSiteLot,
     createPlacement,
     createSiteElement,
