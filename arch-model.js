@@ -49,6 +49,10 @@
       name: String(o.name || 'Térreo'),
       elevation: Number.isFinite(Number(o.elevation)) ? Number(o.elevation) : 0,
       height: Number.isFinite(Number(o.height)) && Number(o.height) > 0 ? Number(o.height) : 2.9,
+      type: typeof o.type === 'string' && o.type.trim() ? o.type.trim() : 'architectural',
+      reference: typeof o.reference === 'string' && o.reference.trim() ? o.reference.trim() : null,
+      visible: o.visible !== false,
+      order: Number.isFinite(Number(o.order)) ? Number(o.order) : 0,
       entities: {
         walls: Array.isArray(o.walls) ? o.walls : [],
         rooms: Array.isArray(o.rooms) ? o.rooms : [],
@@ -63,6 +67,10 @@
     const levels = Array.isArray(o.levels) && o.levels.length > 0
       ? o.levels
       : [createLevel({ id: 'lvl_terreo', name: 'Térreo', elevation: 0, height: 2.9 })];
+    const vdApi = typeof globalThis !== 'undefined' ? globalThis.CasaVerticalDatum : null;
+    const verticalDatum = vdApi && typeof vdApi.normalizeVerticalDatum === 'function'
+      ? vdApi.normalizeVerticalDatum(o.verticalDatum, { npa: levels[0] ? levels[0].elevation : 0 })
+      : (o.verticalDatum || null);
 
     return {
       id: o.id || makeId('arch'),
@@ -70,6 +78,7 @@
       schemaVersion: '2.0.0',
       units: o.units === 'cm' ? 'cm' : 'm',
       levels,
+      verticalDatum,
       site: o.site ? createSite(o.site) : null,
       metadata: Object.assign({
         projectMode: 'free_cad',
