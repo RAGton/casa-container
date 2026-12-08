@@ -1736,10 +1736,15 @@ export class Renderer3D {
     }
     g.add(buildingGroup);
 
+    const vdApi = typeof globalThis !== 'undefined' ? globalThis.CasaVerticalDatum : null;
+    const levelWorldY = vdApi && typeof vdApi.resolveLevelWorldElevation === 'function'
+      ? vdApi.resolveLevelWorldElevation(lvl, this.archModel && this.archModel.verticalDatum)
+      : (Number.isFinite(Number(lvl.elevation)) ? Number(lvl.elevation) : 0);
+
     // Helper local em Building Space (0,0 é a origem local da edificação; buildingGroup já aplica placement!)
     const addLocalBox = (w, h, d, lx, ly, bh, mat, cast = true, receive = true) => {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      mesh.position.set(lx, bh + h / 2, ly);
+      mesh.position.set(lx, levelWorldY + bh + h / 2, ly);
       mesh.castShadow = cast;
       mesh.receiveShadow = receive;
       buildingGroup.add(mesh);
@@ -1860,7 +1865,7 @@ export class Renderer3D {
       if (!isUncoveredCourtyard) {
         let slab;
         if (meshBuilder && typeof meshBuilder.buildFloorPolygonData === 'function') {
-          const floorData = meshBuilder.buildFloorPolygonData(r.boundary, 0.08, 0);
+          const floorData = meshBuilder.buildFloorPolygonData(r.boundary, 0.08, levelWorldY);
           if (floorData) {
             const floorGeo = meshBuilder.toThreeBufferGeometry(THREE, floorData);
             slab = new THREE.Mesh(floorGeo, floorMat);
@@ -1975,7 +1980,7 @@ export class Renderer3D {
       const wallGroup = new THREE.Group();
       wallGroup.userData.entityType = 'wall';
       wallGroup.userData.entityId = w.id;
-      wallGroup.position.set(cs.x, 0.08 + elev, cs.y);
+      wallGroup.position.set(cs.x, levelWorldY + 0.08 + elev, cs.y);
       wallGroup.rotation.y = -angle;
       wallRootGroup.add(wallGroup);
 
@@ -1998,7 +2003,7 @@ export class Renderer3D {
 
       const addPolyWallSegments = () => {
         if (poly && meshBuilder && typeof meshBuilder.buildWallSegmentsData === 'function') {
-          const segs = meshBuilder.buildWallSegmentsData(poly, ops, { height: wallH, baseY: 0.08 });
+          const segs = meshBuilder.buildWallSegmentsData(poly, ops, { height: wallH, baseY: levelWorldY + 0.08 });
           for (const seg of segs) {
             if (!seg.meshData || seg.meshData.positions.length === 0) continue;
             const geo = meshBuilder.toThreeBufferGeometry(THREE, seg.meshData);
