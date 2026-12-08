@@ -1083,6 +1083,42 @@ export class Renderer3D {
     this.renderer.render(this.scene, this.camera);
   }
 
+  focusOnObject(obj, distanceScale = 1.6) {
+    if (!obj || !this.camera || !this.controls) return false;
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return false;
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const radius = Math.max(1.5, Math.hypot(size.x, size.y, size.z) * 0.5);
+    const dist = radius * distanceScale;
+    this.controls.target.copy(center);
+    this.camera.position.set(center.x + dist * 0.75, center.y + dist * 0.55, center.z + dist * 0.75);
+    this.controls.update();
+    return true;
+  }
+
+  focusOnBuilding() {
+    if (!this.houseGroup) return false;
+    let target = null;
+    this.houseGroup.traverse((ch) => {
+      if (!target && ch.userData && ch.userData.isBuildingGroup) target = ch;
+    });
+    return this.focusOnObject(target || this.houseGroup, 1.55);
+  }
+
+  focusOnEntity(entityType, entityId) {
+    if (!this.houseGroup || !entityId) return false;
+    let target = null;
+    this.houseGroup.traverse((ch) => {
+      if (!target && ch.userData && ch.userData.entityType === entityType && ch.userData.entityId === entityId) {
+        target = ch;
+      }
+    });
+    return target ? this.focusOnObject(target, 2.2) : false;
+  }
+
   setPreset(name) {
     if (this.fallback2D) return;
     const standardNames = new Set(['perspectiva', 'fachada', 'fundos', 'lateral_esquerda', 'lateral_direita', 'superior', 'isometrica']);
@@ -1818,10 +1854,28 @@ export class Renderer3D {
       const floorMat = isDeckRoom && this.mats.woodDeck
         ? this.mats.woodDeck
         : this._getPbrMat(mappedId, { width: w, height: d }, this.mats.tileFloor || this.mats.concrete);
-      const slab = addLocalBox(w, 0.08, d, (minX + maxX) / 2, (minY + maxY) / 2, 0, floorMat, false, true);
-      slab.userData.entityType = 'room';
-      slab.userData.entityId = r.id;
-      this._registerPick(slab, 'Cômodo', r.name, `${Number(r.floorArea || 0).toFixed(2)} m²`);
+
+      const isUncoveredCourtyard = r.isCovered === false || /\b(p[áa]tio|descoberto|courtyard)\b/i.test(r.name || '');
+      const meshBuilder = typeof globalThis !== 'undefined' ? globalThis.CasaWallMeshBuilder : null;
+      if (!isUncoveredCourtyard) {
+        let slab;
+        if (meshBuilder && typeof meshBuilder.buildFloorPolygonData === 'function') {
+          const floorData = meshBuilder.buildFloorPolygonData(r.boundary, 0.08, 0);
+          if (floorData) {
+            const floorGeo = meshBuilder.toThreeBufferGeometry(THREE, floorData);
+            slab = new THREE.Mesh(floorGeo, floorMat);
+            slab.castShadow = false;
+            slab.receiveShadow = true;
+            buildingGroup.add(slab);
+          }
+        }
+        if (!slab) {
+          slab = addLocalBox(w, 0.08, d, (minX + maxX) / 2, (minY + maxY) / 2, 0, floorMat, false, true);
+        }
+        slab.userData.entityType = 'room';
+        slab.userData.entityId = r.id;
+        this._registerPick(slab, 'Cômodo', r.name, `${Number(r.floorArea || 0).toFixed(2)} m²`);
+      }
 
       // Deck ripado + pilares frontais da varanda + degraus de acesso
       if (isDeckRoom && this.mats.woodDeck) {
@@ -1860,17 +1914,47 @@ export class Renderer3D {
       }
     }
 
-    // Paredes genéricas com vãos de portas e janelas e materiais por sistema construtivo
+    // Paredes genéricas com geometria real de faces/junções, vãos reais e acabamentos por face
     const openingsByWall = new Map();
     for (const op of lvl.entities.openings || []) {
       if (!openingsByWall.has(op.hostWallId)) openingsByWall.set(op.hostWallId, []);
       openingsByWall.get(op.hostWallId).push(op);
     }
 
+    const wallGeoApi = typeof globalThis !== 'undefined' ? globalThis.CasaWallGeometry : null;
+    const meshBuilder = typeof globalThis !== 'undefined' ? globalThis.CasaWallMeshBuilder : null;
+    const wallPolysArr = wallGeoApi && typeof wallGeoApi.computeWallPolygons === 'function'
+      ? wallGeoApi.computeWallPolygons(lvl.entities.walls || [])
+      : [];
+    const wallPolys = new Map();
+    for (const p of wallPolysArr) {
+      const wid = (p && p.wall && p.wall.id) || (p && p.id);
+      if (wid) wallPolys.set(wid, p);
+    }
+
+    const resolveWallCoreMat = (w, len, wallH) => {
+      const sysMap = {
+        container: () => this.mats.containerClean || this.mats.container || this._getPbrMat('metal-pintado', { width: len, height: wallH }, this.mats.steelFrame),
+        drywall: () => this.mats.drywallInt || this._getPbrMat('drywall', { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry),
+        vidro: () => this._getPbrMat('vidro-transparente', { width: len, height: wallH }, this.mats.glass),
+        concreto: () => this._getPbrMat('concreto-aparente', { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry),
+        madeira: () => this._getPbrMat('madeira-envernizada', { width: len, height: wallH }, this.mats.woodWarm || this.mats.masonry),
+      };
+      if (sysMap[w.constructionSystemId]) return sysMap[w.constructionSystemId]();
+      const matId = this.pbrRegistry && this.pbrRegistry.has(w.materialId) ? w.materialId : 'concreto-pintado';
+      return this._getPbrMat(matId, { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
+    };
+
+    const resolveFaceMat = (finishId, fallbackMat, len, wallH) => {
+      if (finishId && this.pbrRegistry && this.pbrRegistry.has(finishId)) {
+        return this._getPbrMat(finishId, { width: len, height: wallH }, fallbackMat);
+      }
+      return fallbackMat;
+    };
+
     for (const w of lvl.entities.walls || []) {
-      const wgBasis = typeof globalThis !== 'undefined' && globalThis.CasaWallGeometry && typeof globalThis.CasaWallGeometry.computeWallBasis === 'function'
-        ? globalThis.CasaWallGeometry.computeWallBasis(w)
-        : null;
+      const poly = wallPolys.get(w.id);
+      const wgBasis = poly || (wallGeoApi && typeof wallGeoApi.computeWallBasis === 'function' ? wallGeoApi.computeWallBasis(w) : null);
       const cs = wgBasis ? wgBasis.centerStart : w.start;
       const ce = wgBasis ? wgBasis.centerEnd : w.end;
       const dx = ce.x - cs.x;
@@ -1881,13 +1965,26 @@ export class Renderer3D {
       const elev = Number.isFinite(Number(w.elevation)) ? Number(w.elevation) : 0;
       const wallH = this.cutaway ? Math.min(w.height || 2.9, 1.7) : (w.height || 2.9);
       const thick = w.thickness || 0.15;
+
+      // Grupo raiz da parede (em Building Space para segmentos poligonais reais)
+      const wallRootGroup = new THREE.Group();
+      wallRootGroup.userData.entityType = 'wall';
+      wallRootGroup.userData.entityId = w.id;
+
+      // Subgrupo local alinhado ao eixo da parede para aberturas e componentes construtivos
       const wallGroup = new THREE.Group();
       wallGroup.userData.entityType = 'wall';
       wallGroup.userData.entityId = w.id;
       wallGroup.position.set(cs.x, 0.08 + elev, cs.y);
       wallGroup.rotation.y = -angle;
+      wallRootGroup.add(wallGroup);
 
       const ops = (openingsByWall.get(w.id) || []).slice().sort((a, b) => a.position - b.position);
+      const coreMat = resolveWallCoreMat(w, len, wallH);
+      const extMat = resolveFaceMat(w.finishExteriorId, coreMat, len, wallH);
+      const intMat = resolveFaceMat(w.finishInteriorId, coreMat, len, wallH);
+      const wallMats = [coreMat, extMat, intMat];
+
       const addSeg = (segStart, segEnd, zBot, zTop, mat) => {
         const sLen = segEnd - segStart;
         const sH = zTop - zBot;
@@ -1899,22 +1996,21 @@ export class Renderer3D {
         wallGroup.add(mesh);
       };
 
-      let cursor = 0;
-      let wallMat;
-      if (w.constructionSystemId === 'container') {
-        wallMat = this.mats.containerClean || this.mats.container || this._getPbrMat('metal-pintado', { width: len, height: wallH }, this.mats.steelFrame);
-      } else if (w.constructionSystemId === 'drywall') {
-        wallMat = this.mats.drywallInt || this._getPbrMat('drywall', { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
-      } else if (w.constructionSystemId === 'vidro') {
-        wallMat = this._getPbrMat('vidro-transparente', { width: len, height: wallH }, this.mats.glass);
-      } else if (w.constructionSystemId === 'concreto') {
-        wallMat = this._getPbrMat('concreto-aparente', { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
-      } else if (w.constructionSystemId === 'madeira') {
-        wallMat = this._getPbrMat('madeira-envernizada', { width: len, height: wallH }, this.mats.woodWarm || this.mats.masonry);
-      } else {
-        const matId = this.pbrRegistry && this.pbrRegistry.has(w.materialId) ? w.materialId : 'concreto-pintado';
-        wallMat = this._getPbrMat(matId, { width: len, height: wallH }, this.mats.masonryWall || this.mats.masonry);
-      }
+      const addPolyWallSegments = () => {
+        if (poly && meshBuilder && typeof meshBuilder.buildWallSegmentsData === 'function') {
+          const segs = meshBuilder.buildWallSegmentsData(poly, ops, { height: wallH, baseY: 0.08 });
+          for (const seg of segs) {
+            if (!seg.meshData || seg.meshData.positions.length === 0) continue;
+            const geo = meshBuilder.toThreeBufferGeometry(THREE, seg.meshData);
+            const mesh = new THREE.Mesh(geo, wallMats);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            wallRootGroup.add(mesh);
+          }
+          return true;
+        }
+        return false;
+      };
       const glassMat = this._getPbrMat('vidro-transparente', { width: 1.2, height: 1.2 }, this.mats.glass);
       const frameMat = this.mats.steelDark || this._getPbrMat('metal-pintado', { width: 0.2, height: 2 }, this.mats.darkSteel || this.mats.steelDark);
       const doorLeafMat = this._getPbrMat('madeira-envernizada', { width: 0.9, height: 2.1 }, this.mats.woodWarm);
@@ -2129,18 +2225,65 @@ export class Renderer3D {
         wallGroup.add(botRail);
       }
 
+      const builtPoly = addPolyWallSegments();
+      let cursor = 0;
       for (const op of ops) {
         const opStart = Math.max(0, op.position - (op.width || 0.8) / 2);
         const opEnd = Math.min(len, op.position + (op.width || 0.8) / 2);
-        addSeg(cursor, opStart, 0, wallH, wallMat);
         const sill = Math.min(wallH, op.sillHeight || 0);
         const head = Math.min(wallH, sill + (op.height || 2.1));
-        if (sill > 0.01) addSeg(opStart, opEnd, 0, sill, wallMat);
-        if (wallH - head > 0.01) addSeg(opStart, opEnd, head, wallH, wallMat);
+        if (!builtPoly) {
+          addSeg(cursor, opStart, 0, wallH, coreMat);
+          if (sill > 0.01) addSeg(opStart, opEnd, 0, sill, coreMat);
+          if (wallH - head > 0.01) addSeg(opStart, opEnd, head, wallH, coreMat);
+        }
         buildDetailedOpening(op, opStart, opEnd, sill, head);
         cursor = opEnd;
       }
-      addSeg(cursor, len, 0, wallH, wallMat);
+      if (!builtPoly) {
+        addSeg(cursor, len, 0, wallH, coreMat);
+      }
+
+      // Componentes construtivos conceituais em Raio-X / Estrutura para Alvenaria, Concreto e Madeira
+      const showExtraSys3D = this.structureOnly || this.xrayAssemblyWallId === w.id;
+      if (showExtraSys3D) {
+        const rebarMat = this.mats.steelDark || frameMat;
+        if (w.constructionSystemId === 'alvenaria') {
+          for (const op of ops) {
+            const opS = Math.max(0, op.position - (op.width || 0.8) / 2);
+            const opE = Math.min(len, op.position + (op.width || 0.8) / 2);
+            const sill = Math.min(wallH, op.sillHeight || 0);
+            const head = Math.min(wallH, sill + (op.height || 2.1));
+            const lintelW = Math.min(len, (opE - opS) + 0.40);
+            const lintelCx = (opS + opE) / 2;
+            if (head < wallH - 0.12) {
+              const lintel = new THREE.Mesh(new THREE.BoxGeometry(lintelW, 0.14, thick * 0.92), rebarMat);
+              lintel.position.set(lintelCx, head + 0.07, 0);
+              wallGroup.add(lintel);
+            }
+            if (op.type === 'window' && sill > 0.14) {
+              const sillBeam = new THREE.Mesh(new THREE.BoxGeometry(lintelW, 0.10, thick * 0.92), rebarMat);
+              sillBeam.position.set(lintelCx, sill - 0.05, 0);
+              wallGroup.add(sillBeam);
+            }
+          }
+        } else if (w.constructionSystemId === 'concreto' && this.xrayAssemblyWallId === w.id) {
+          const barMats = [];
+          for (let bx = 0.20; bx <= len - 0.20; bx += 0.25) {
+            const hitOp = ops.some((op) => bx > op.position - (op.width || 0.8) / 2 && bx < op.position + (op.width || 0.8) / 2);
+            if (!hitOp) barMats.push(new THREE.Matrix4().makeTranslation(bx, wallH / 2, 0));
+          }
+          this._addInstancedBoxes(wallGroup, 0.016, Math.max(0.1, wallH - 0.1), 0.016, barMats, rebarMat, false, false);
+        } else if (w.constructionSystemId === 'madeira') {
+          const woodStudMat = this._getPbrMat('madeira-natural', { width: 0.1, height: wallH }, this.mats.woodWarm);
+          const wMats = [];
+          for (let wx = 0.05; wx <= len - 0.05; wx += 0.40) {
+            const hitOp = ops.some((op) => wx > op.position - (op.width || 0.8) / 2 && wx < op.position + (op.width || 0.8) / 2);
+            if (!hitOp) wMats.push(new THREE.Matrix4().makeTranslation(wx, wallH / 2, 0));
+          }
+          this._addInstancedBoxes(wallGroup, 0.045, Math.max(0.1, wallH - 0.08), Math.max(0.08, thick * 0.7), wMats, woodStudMat, true, false);
+        }
+      }
 
       // Nervuras corrugadas 3D via InstancedMesh nas chapas do container (pulando vãos!)
       if (isContainerWall) {
@@ -2151,10 +2294,10 @@ export class Renderer3D {
           if (hitOp) continue;
           ribMats.push(new THREE.Matrix4().makeTranslation(rx, wallH / 2, 0));
         }
-        this._addInstancedBoxes(wallGroup, 0.045, ribH, thick + 0.022, ribMats, wallMat, true, true);
+        this._addInstancedBoxes(wallGroup, 0.045, ribH, thick + 0.022, ribMats, coreMat, true, true);
       }
 
-      buildingGroup.add(wallGroup);
+      buildingGroup.add(wallRootGroup);
     }
 
     // Cobertura arquitetônica automática sobre áreas cobertas (containers + núcleo SF + varanda/deck)
