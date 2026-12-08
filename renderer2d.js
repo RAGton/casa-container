@@ -2865,6 +2865,7 @@
       const showDims = cadLayers.dims !== false;
       const showFurniture = cadLayers.furniture !== false;
       const showSite = cadLayers.site !== false;
+      const showFoundations = cadLayers.foundations !== false;
 
       const bgFill = this.nightMode ? '#0b111a' : '#f8fafc';
       el('rect', { x: -5000, y: -5000, width: 15000, height: 15000, fill: bgFill }, g);
@@ -2917,6 +2918,49 @@
       }, g);
 
       const isSel = (id) => Boolean(this.selectionManager && this.selectionManager.isSelected(id));
+
+      // 1.5. Fundações (sapatas, blocos, baldrames e pedestais) — abaixo das paredes
+      if (showFoundations) {
+        const FG = root.CasaFoundationGeometry;
+        const gFound = el('g', { id: 'archFoundations' }, gB);
+        const founds = lvl.entities.foundations || [];
+        for (const f of founds) {
+          if (!FG || typeof FG.computeFootprintPolygon !== 'function') break;
+          const poly = FG.computeFootprintPolygon(f);
+          if (!poly || poly.length < 3) continue;
+          const selected = isSel(f.id);
+          const type = String(f.type || 'sapata');
+          const fill = type === 'baldrame'
+            ? (this.nightMode ? 'rgba(148,163,184,0.35)' : 'rgba(100,116,139,0.35)')
+            : type === 'bloco'
+              ? (this.nightMode ? 'rgba(100,116,139,0.42)' : 'rgba(71,85,105,0.35)')
+              : type === 'pedestal'
+                ? (this.nightMode ? 'rgba(56,189,248,0.35)' : 'rgba(56,189,248,0.28)')
+                : (this.nightMode ? 'rgba(148,163,184,0.30)' : 'rgba(51,65,85,0.28)');
+          const ptsAttr = poly.map((p) => `${(p.x * U).toFixed(2)},${(p.y * U).toFixed(2)}`).join(' ');
+          const gEl = el('polygon', {
+            points: ptsAttr,
+            fill: selected ? 'rgba(56, 189, 248, 0.45)' : fill,
+            stroke: selected ? '#38bdf8' : (this.nightMode ? '#94a3b8' : '#334155'),
+            'stroke-width': selected ? 2.2 : 1,
+            'stroke-dasharray': type === 'sapata' ? '3 2' : null,
+            'data-entity-type': 'foundation',
+            'data-entity-id': f.id,
+            style: 'cursor:pointer',
+          }, gFound);
+          gEl.addEventListener('click', (ev) => {
+            if (this._lastDragMoved || this._isMeasureActive() || (this.activeTool && this.activeTool !== 'select')) return;
+            ev.stopPropagation();
+            if (this.selectionManager) {
+              this.selectionManager.select({ entityType: 'foundation', entityId: f.id, levelId: lvl.id }, ev.shiftKey);
+            }
+            if (this.callbacks && typeof this.callbacks.onSelectEntity === 'function') {
+              this.callbacks.onSelectEntity('foundation', f.id);
+            }
+            this.render();
+          });
+        }
+      }
 
       // 2. Pisos dos cômodos (apenas polígonos — rótulos ficam na camada 6 acima de móveis/paredes)
       const gRooms = el('g', { id: 'archRooms' }, gB);

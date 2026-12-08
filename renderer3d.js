@@ -1836,6 +1836,42 @@ export class Renderer3D {
       buildingMaxY = Math.max(buildingMaxY, w.start.y, w.end.y);
     }
 
+    // Fundações (sapatas, blocos, vigas baldrame e pedestais) — ancoradas no Vertical Datum
+    const FG = typeof globalThis !== 'undefined' ? globalThis.CasaFoundationGeometry : null;
+    if (FG && typeof FG.computeFootprintPolygon === 'function') {
+      const foundGroup = new THREE.Group();
+      foundGroup.name = 'foundations';
+      const datum = this.archModel && this.archModel.verticalDatum;
+      const foundMat = this.mats.concrete || this.mats.masonry;
+      const beamMat = this.mats.masonry || foundMat;
+      for (const f of lvl.entities.foundations || []) {
+        const poly = FG.computeFootprintPolygon(f);
+        if (!poly || poly.length < 3) continue;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of poly) {
+          minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+          minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+        }
+        const w = Math.max(0.05, maxX - minX);
+        const d = Math.max(0.05, maxY - minY);
+        const h = Number(f.dimensions && f.dimensions.h) || 0.4;
+        const span = FG.resolveFoundationWorldY(f, lvl, datum);
+        const yBot = Number.isFinite(span.yBot) ? span.yBot : levelWorldY;
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(w, h, d),
+          String(f.type) === 'baldrame' ? beamMat : foundMat
+        );
+        mesh.position.set((minX + maxX) / 2, yBot + h / 2, (minY + maxY) / 2);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData.entityType = 'foundation';
+        mesh.userData.entityId = f.id;
+        foundGroup.add(mesh);
+        this._registerPick(mesh, 'Fundação', f.label || f.type, `${w.toFixed(2)} × ${d.toFixed(2)} m`);
+      }
+      if (foundGroup.children.length > 0) buildingGroup.add(foundGroup);
+    }
+
     for (const r of lvl.entities.rooms || []) {
       if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
