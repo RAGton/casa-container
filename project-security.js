@@ -14,6 +14,7 @@
   const MAX_ROOMS_PER_LEVEL = 200;
   const MAX_OPENINGS_PER_LEVEL = 500;
   const MAX_FURNITURE_PER_LEVEL = 500;
+  const MAX_FOUNDATIONS_PER_LEVEL = 500;
   const MAX_LEVELS = 20;
 
   const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -22,6 +23,7 @@
   const VALID_FINISH_LEVELS = new Set(['economico', 'medio', 'alto']);
   const VALID_PALETTE_KEYS = new Set(['container', 'telhado', 'estrutura', 'gesso', 'paredeSF', 'piso']);
   const VALID_CONSTRUCTION_SYSTEMS = new Set(['container_steel_frame', 'alvenaria', 'steel_frame', 'container']);
+  const VALID_FOUNDATION_TYPES = new Set(['sapata', 'bloco', 'baldrame', 'pedestal']);
   const VALID_STAGE_STATUSES = new Set(['pending', 'in_progress', 'done', 'doing', 'todo']);
   const VALID_COMPRAS_STATUSES = new Set(['pendente', 'parcial', 'comprado']);
 
@@ -433,6 +435,57 @@
           }
         } else {
           ents.furniture = [];
+        }
+
+        // Foundations
+        if (ents.foundations !== undefined) {
+          if (!Array.isArray(ents.foundations) || ents.foundations.length > MAX_FOUNDATIONS_PER_LEVEL) {
+            return { ok: false, error: `Lista "foundations" inválida ou excede ${MAX_FOUNDATIONS_PER_LEVEL} itens em archModel.levels[${li}].` };
+          }
+          for (let fi = 0; fi < ents.foundations.length; fi++) {
+            const f = ents.foundations[fi];
+            if (!isPlainObject(f)) {
+              return { ok: false, error: `Fundação inválida em archModel.levels[${li}].entities.foundations[${fi}].` };
+            }
+            if (f.type !== undefined && !VALID_FOUNDATION_TYPES.has(String(f.type))) {
+              return { ok: false, error: `Tipo de fundação inválido em archModel.levels[${li}].entities.foundations[${fi}].` };
+            }
+            const isSegment = f.type === 'bloco' || f.type === 'baldrame';
+            if (isSegment) {
+              if (
+                !isPlainObject(f.start) || !isFiniteCoord(f.start.x) || !isFiniteCoord(f.start.y) ||
+                !isPlainObject(f.end) || !isFiniteCoord(f.end.x) || !isFiniteCoord(f.end.y)
+              ) {
+                return { ok: false, error: `Fundação linear com coordenadas inválidas em archModel.levels[${li}].entities.foundations[${fi}].` };
+              }
+            } else if (f.position !== undefined) {
+              if (!isPlainObject(f.position) || !isFiniteCoord(f.position.x) || !isFiniteCoord(f.position.y)) {
+                return { ok: false, error: `Posição inválida na fundação archModel.levels[${li}].entities.foundations[${fi}].` };
+              }
+            }
+            if (f.dimensions !== undefined) {
+              if (
+                !isPlainObject(f.dimensions) ||
+                !isFiniteNum(f.dimensions.w) || Number(f.dimensions.w) <= 0 || Number(f.dimensions.w) > 10 ||
+                !isFiniteNum(f.dimensions.h) || Number(f.dimensions.h) <= 0 || Number(f.dimensions.h) > 10
+              ) {
+                return { ok: false, error: `Dimensões inválidas na fundação archModel.levels[${li}].entities.foundations[${fi}].` };
+              }
+              if (f.dimensions.l !== undefined && (!isFiniteNum(f.dimensions.l) || Number(f.dimensions.l) <= 0 || Number(f.dimensions.l) > 10)) {
+                return { ok: false, error: `Comprimento inválido na fundação archModel.levels[${li}].entities.foundations[${fi}].` };
+              }
+            }
+            if (f.excavationDepth !== undefined && (!isFiniteNum(f.excavationDepth) || Number(f.excavationDepth) <= 0 || Number(f.excavationDepth) > 6)) {
+              return { ok: false, error: `Profundidade de escavação inválida na fundação archModel.levels[${li}].entities.foundations[${fi}].` };
+            }
+            if (f.elevation !== undefined && !isFiniteCoord(f.elevation)) {
+              return { ok: false, error: `Elevação inválida na fundação archModel.levels[${li}].entities.foundations[${fi}].` };
+            }
+            if (typeof f.label === 'string') f.label = sanitizeText(f.label, 80);
+            if (typeof f.name === 'string') f.name = sanitizeText(f.name, 80);
+          }
+        } else {
+          ents.foundations = [];
         }
       }
     }
