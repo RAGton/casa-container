@@ -256,6 +256,7 @@
       id: i.id || makeId('furn'),
       type: String(i.type || 'custom'),
       label: String(i.label || 'Móvel'),
+      roomId: i.roomId ? String(i.roomId) : null,
       position: { x: round2(pos.x), y: round2(pos.y) },
       rotation: Number.isFinite(Number(i.rotation ?? i.rot)) ? ((Math.round(Number(i.rotation ?? i.rot)) % 360) + 360) % 360 : 0,
       dimensions: { w: round2(Math.max(0.1, dims.w)), h: round2(Math.max(0.1, dims.h)) },
@@ -330,7 +331,9 @@
     }
     const lvl = getLevel(project, levelId);
     if (!lvl) throw new Error('Pavimento não encontrado.');
-    const inputs = FG.generateFoundationsFromWalls(lvl, opts || {});
+    const isContainer = project && project.metadata && project.metadata.constructionSystem === 'container';
+    const resolvedOpts = Object.assign({ addBeams: !isContainer }, opts || {});
+    const inputs = FG.generateFoundationsFromWalls(lvl, resolvedOpts);
     return addFoundations(project, lvl.id, inputs, FoundationGeometryRef);
   }
 

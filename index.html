@@ -308,6 +308,14 @@
               <button id="btnModeFull3d" class="tb3d-btn active" title="Modelo completo">Completo</button>
               <button id="btnModeStruct3d" class="tb3d-btn" title="Visualizar estrutura (sem acabamentos/móveis)">Estrutura</button>
               <button id="btnToggleRoof" class="tb3d-btn" title="Cortar telhado / altura de corte">Telhado</button>
+              <button id="btnSectionClip3d" class="tb3d-btn" title="Ativar/desativar corte vertical 3D (fundações e solo)">Corte 3D</button>
+              <div id="sectionClipControls" style="display:none;align-items:center;gap:4px;margin-left:4px">
+                <select id="sectionClipAxis" class="tb3d-btn" style="padding:2px 4px">
+                  <option value="z">Eixo Z</option>
+                  <option value="x">Eixo X</option>
+                </select>
+                <input id="sectionClipOffset" type="range" min="-10" max="15" step="0.25" value="0" style="width:80px" title="Posição do plano de corte (m)" />
+              </div>
               <button id="btnFirstPerson" class="tb3d-btn" title="Caminhar em 1ª pessoa (WASD + mouse)">1ª Pessoa</button>
               <button id="btnPlumbingOnly" class="tb3d-btn v14-only-3d" title="Isolar rede hidráulica 3D">Hidráulica</button>
               <button id="btnElectricalOnly" class="tb3d-btn v14-only-3d" title="Isolar rede elétrica 3D">Elétrica</button>
@@ -550,6 +558,10 @@
 
           <button id="btnDetectRooms" class="mini-btn accent" data-param-tools="select room wall" style="width:100%;margin-top:8px">Detectar Cômodos (Paredes)</button>
           <button id="btnGenFoundations" class="mini-btn" data-param-tools="select wall" style="width:100%;margin-top:6px">Gerar Fundações (Sapatas + Baldrame)</button>
+          <div style="display:flex;gap:6px;margin-top:6px" data-param-tools="select wall">
+            <button id="btnAddFoundationBlock" class="mini-btn" style="flex:1">+ Bloco</button>
+            <button id="btnAddFoundationPedestal" class="mini-btn" style="flex:1">+ Pedestal</button>
+          </div>
 
           <div class="cad-layers-grid" aria-label="Camadas da Planta 2D">
             <label><input id="chkCadGrid" type="checkbox" checked /> Grade</label>

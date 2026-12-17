@@ -30,7 +30,7 @@
 
   const DEFAULT_DIMENSIONS = Object.freeze({
     sapata: { w: 0.60, l: 0.60, h: 0.40 },
-    bloco: { w: 0.30, h: 0.40 },
+    bloco: { w: 0.50, l: 0.50, h: 0.45 },
     baldrame: { w: 0.20, h: 0.30 },
     pedestal: { w: 0.25, l: 0.25, h: 0.60 },
   });

@@ -3,31 +3,36 @@
     let CasaComponentRegistry = null;
     let CasaAssemblyEngine = null;
     let CasaArchModel = null;
+    let CasaFoundationGeometry = null;
     try { CasaComponentRegistry = require('../construction/component-registry.js'); } catch (_) {}
     try { CasaAssemblyEngine = require('../construction/assembly-engine.js'); } catch (_) {}
     try { CasaArchModel = require('../arch-model.js'); } catch (_) {}
-    module.exports = factory(CasaComponentRegistry, CasaAssemblyEngine, CasaArchModel);
+    try { CasaFoundationGeometry = require('../geometry/foundation-geometry.js'); } catch (_) {}
+    module.exports = factory(CasaComponentRegistry, CasaAssemblyEngine, CasaArchModel, CasaFoundationGeometry);
   } else {
     root.CasaQuantityEngine = factory(
       root.CasaComponentRegistry || null,
       root.CasaAssemblyEngine || null,
-      root.CasaArchModel || null
+      root.CasaArchModel || null,
+      root.CasaFoundationGeometry || null
     );
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (DefaultComponentRegistry, DefaultAssemblyEngine, DefaultArchModel) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (DefaultComponentRegistry, DefaultAssemblyEngine, DefaultArchModel, DefaultFoundationGeometry) {
   'use strict';
 
   const SCHEMA_VERSION = '1.0.0';
 
   const STAGE_ORDER = {
-    terreno: 1,
-    estrutura_paredes: 2,
-    esquadrias: 3,
-    pisos_acabamentos: 4,
-    mobiliario: 5,
+    fundacoes: 1,
+    terreno: 2,
+    estrutura_paredes: 3,
+    esquadrias: 4,
+    pisos_acabamentos: 5,
+    mobiliario: 6,
   };
 
   const STAGE_LABELS = {
+    fundacoes: 'Fundações, Sapatas & Baldrame',
     terreno: 'Terreno, Muros & Externos',
     estrutura_paredes: 'Paredes, Estrutura & Composições',
     esquadrias: 'Esquadrias, Portas & Janelas',

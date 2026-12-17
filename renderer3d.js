@@ -1119,6 +1119,22 @@ export class Renderer3D {
     return target ? this.focusOnObject(target, 2.2) : false;
   }
 
+  setVerticalSectionClip(opts = {}) {
+    if (!this.renderer) return false;
+    const enabled = Boolean(opts.enabled);
+    if (!enabled) {
+      this.renderer.clippingPlanes = [];
+      this.sectionClip = { enabled: false, axis: opts.axis || 'z', offset: Number(opts.offset) || 0 };
+      return false;
+    }
+    const axis = opts.axis === 'x' ? 'x' : 'z';
+    const offset = Number.isFinite(Number(opts.offset)) ? Number(opts.offset) : 0;
+    const normal = axis === 'x' ? new THREE.Vector3(-1, 0, 0) : new THREE.Vector3(0, 0, -1);
+    this.renderer.clippingPlanes = [new THREE.Plane(normal, offset)];
+    this.sectionClip = { enabled: true, axis, offset };
+    return true;
+  }
+
   setPreset(name) {
     if (this.fallback2D) return;
     const standardNames = new Set(['perspectiva', 'fachada', 'fundos', 'lateral_esquerda', 'lateral_direita', 'superior', 'isometrica']);
@@ -1737,9 +1753,9 @@ export class Renderer3D {
     g.add(buildingGroup);
 
     const vdApi = typeof globalThis !== 'undefined' ? globalThis.CasaVerticalDatum : null;
-    const levelWorldY = vdApi && typeof vdApi.resolveLevelWorldElevation === 'function'
+    const levelWorldY = (lvl.reference && vdApi && typeof vdApi.resolveLevelWorldElevation === 'function')
       ? vdApi.resolveLevelWorldElevation(lvl, this.archModel && this.archModel.verticalDatum)
-      : (Number.isFinite(Number(lvl.elevation)) ? Number(lvl.elevation) : 0);
+      : 0;
 
     // Helper local em Building Space (0,0 é a origem local da edificação; buildingGroup já aplica placement!)
     const addLocalBox = (w, h, d, lx, ly, bh, mat, cast = true, receive = true) => {
@@ -1872,6 +1888,8 @@ export class Renderer3D {
       if (foundGroup.children.length > 0) buildingGroup.add(foundGroup);
     }
 
+    const roomBaseY = {};
+
     for (const r of lvl.entities.rooms || []) {
       if (!Array.isArray(r.boundary) || r.boundary.length < 3) continue;
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -1898,6 +1916,12 @@ export class Renderer3D {
 
       const isUncoveredCourtyard = r.isCovered === false || /\b(p[áa]tio|descoberto|courtyard)\b/i.test(r.name || '');
       const meshBuilder = typeof globalThis !== 'undefined' ? globalThis.CasaWallMeshBuilder : null;
+      // Altura de apoio do ambiente: laje interna, deck ripado ou terreno natural
+      if (!isUncoveredCourtyard && !isGrassRoom && !isPergolaRoom) {
+        roomBaseY[r.id] = isDeckRoom ? levelWorldY + 0.09 : levelWorldY + 0.08;
+      } else {
+        roomBaseY[r.id] = 0;
+      }
       if (!isUncoveredCourtyard) {
         let slab;
         if (meshBuilder && typeof meshBuilder.buildFloorPolygonData === 'function') {
@@ -2372,9 +2396,24 @@ export class Renderer3D {
     // Móveis realistas reutilizando _buildRealisticFurniture no sistema local de buildingGroup
     if (!this.structureOnly) {
       const woodMat = this._getPbrMat('madeira-natural', { width: 0.8, height: 0.8 }, this.mats.woodWarm);
+      const FS = typeof globalThis !== 'undefined' ? globalThis.CasaFurnitureSupport : null;
+      const roomsList = lvl.entities.rooms || [];
       for (const f of lvl.entities.furniture || []) {
         const fw = f.dimensions?.w || 0.8;
         const fh = f.dimensions?.h || 0.8;
+        // Altura de apoio: laje do nível (interno), deck (varanda) ou terreno (pátio/pérgola)
+        let baseY = levelWorldY + 0.08;
+        if (FS && typeof FS.resolveFurnitureSupport === 'function') {
+          const support = FS.resolveFurnitureSupport(f, roomsList, {
+            roomBaseY,
+            defaultBaseY: levelWorldY + 0.08,
+            interiorFloorY: levelWorldY,
+            slabThickness: 0.08,
+            deckTopY: levelWorldY + 0.09,
+            terrainY: 0,
+          });
+          baseY = support.baseY;
+        }
         if (typeof this._buildRealisticFurniture === 'function') {
           const item = {
             kind: f.type,
@@ -2386,7 +2425,7 @@ export class Renderer3D {
           };
           const beforeLen = buildingGroup.children.length;
           // Offset (5.0, 25.0) anula exatamente o offset [-5.0, -25.0] de _pt()
-          this._buildRealisticFurniture(buildingGroup, item, 5.0, 25.0, 0.08);
+          this._buildRealisticFurniture(buildingGroup, item, 5.0, 25.0, baseY);
           const added = buildingGroup.children[beforeLen];
           if (added) {
             added.userData.entityType = 'furniture';
@@ -2395,7 +2434,7 @@ export class Renderer3D {
             continue;
           }
         }
-        const m = addLocalBox(fw, 0.75, fh, f.position.x, f.position.y, 0.08, woodMat, true, true);
+        const m = addLocalBox(fw, 0.75, fh, f.position.x, f.position.y, baseY - levelWorldY, woodMat, true, true);
         m.rotation.y = -((f.rotation || 0) * Math.PI) / 180;
         m.userData.entityType = 'furniture';
         m.userData.entityId = f.id;

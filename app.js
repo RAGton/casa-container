@@ -2514,6 +2514,31 @@ import { Renderer3D } from './renderer3d.js?v=31';
       r3d.setState(state);
     });
 
+    const btnSectionClip3d = document.getElementById('btnSectionClip3d');
+    const sectionClipControls = document.getElementById('sectionClipControls');
+    const sectionClipAxis = document.getElementById('sectionClipAxis');
+    const sectionClipOffset = document.getElementById('sectionClipOffset');
+    if (btnSectionClip3d) {
+      let clipEnabled = false;
+      const applyClip = () => {
+        if (!r3d || typeof r3d.setVerticalSectionClip !== 'function') return;
+        r3d.setVerticalSectionClip({
+          enabled: clipEnabled,
+          axis: sectionClipAxis ? sectionClipAxis.value : 'z',
+          offset: sectionClipOffset ? Number(sectionClipOffset.value) : 0,
+        });
+        if (typeof r3d.renderOnce === 'function') r3d.renderOnce();
+      };
+      btnSectionClip3d.addEventListener('click', () => {
+        clipEnabled = !clipEnabled;
+        btnSectionClip3d.classList.toggle('active', clipEnabled);
+        if (sectionClipControls) sectionClipControls.style.display = clipEnabled ? 'inline-flex' : 'none';
+        applyClip();
+      });
+      if (sectionClipAxis) sectionClipAxis.addEventListener('change', applyClip);
+      if (sectionClipOffset) sectionClipOffset.addEventListener('input', applyClip);
+    }
+
     els.btnFirstPerson.addEventListener('click', () => {
       state.firstPerson = !state.firstPerson;
       if (state.firstPerson && (state.plumbingOnly || state.electricalOnly)) {
@@ -3000,6 +3025,53 @@ import { Renderer3D } from './renderer3d.js?v=31';
         recompute(true);
       });
     }
+
+    const addSingleFoundation = (type) => {
+      if (!state.archModel || state.projectMode !== 'free_cad') {
+        showToast('Fundações disponíveis apenas no Modo CAD Genérico.', 'warn');
+        return;
+      }
+      const lvl = state.archModel.levels && state.archModel.levels[0];
+      if (!lvl) return;
+      const foundations = lvl.entities.foundations || [];
+      let pos = { x: 2.0, y: 2.0 };
+      let supportFoundationId = null;
+      if (type === 'pedestal') {
+        const host = foundations.find((f) => f.type === 'sapata' || f.type === 'bloco');
+        if (host && host.position) {
+          pos = { x: host.position.x, y: host.position.y };
+          supportFoundationId = host.id;
+        }
+      }
+      const payload = type === 'bloco'
+        ? {
+            type: 'bloco',
+            start: { x: 2.0, y: 2.0 },
+            end: { x: 2.6, y: 2.0 },
+            reference: 'foundation_base',
+          }
+        : {
+            type,
+            position: pos,
+            supportFoundationId,
+            reference: type === 'pedestal' ? 'foundation_top' : 'foundation_base',
+          };
+      const cmd = typeof CasaCommandManager !== 'undefined' && typeof CasaCommandManager.createAddFoundationCommand === 'function'
+        ? CasaCommandManager.createAddFoundationCommand(state.archModel, lvl.id, payload, CasaArchModel, CasaFoundationGeometry)
+        : null;
+      const res = cmd && commandManager ? commandManager.execute(cmd) : null;
+      const created = (res && res.foundation) || (cmd && cmd.createdFoundation);
+      if (created) {
+        if (selectionManager) selectionManager.selectSingle('foundation', created.id);
+        renderAll();
+        showToast(`${type === 'bloco' ? 'Bloco de fundação' : 'Pedestal'} criado com sucesso.`, 'ok');
+      }
+    };
+
+    const btnAddFoundationBlock = document.getElementById('btnAddFoundationBlock');
+    if (btnAddFoundationBlock) btnAddFoundationBlock.addEventListener('click', () => addSingleFoundation('bloco'));
+    const btnAddFoundationPedestal = document.getElementById('btnAddFoundationPedestal');
+    if (btnAddFoundationPedestal) btnAddFoundationPedestal.addEventListener('click', () => addSingleFoundation('pedestal'));
 
     const btnGenFoundations = document.getElementById('btnGenFoundations');
     if (btnGenFoundations) {
